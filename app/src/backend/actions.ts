@@ -20,14 +20,15 @@ interface ActionPayload {
   context?: {
     cloudId?: string;
     moduleKey?: string;
-    accountId?: string;
     jira?: { issueKey?: unknown; issueId?: unknown; projectKey?: unknown };
   };
 }
 
-function accountIdFrom(payload: ActionPayload, context: unknown): string | null {
+// The acting person comes only from the invocation context the platform sets, never from
+// the payload, whose inputs an LLM writes.
+function accountIdFrom(context: unknown): string | null {
   const c = context as { principal?: { accountId?: unknown }; accountId?: unknown } | undefined;
-  const candidates = [c?.principal?.accountId, c?.accountId, payload.context?.accountId];
+  const candidates = [c?.principal?.accountId, c?.accountId];
   const found = candidates.find((v) => typeof v === 'string' && v.length > 0);
   return typeof found === 'string' ? found : null;
 }
@@ -150,7 +151,7 @@ export async function getDecisionAction(payload: ActionPayload) {
 /** CREATE `propose-decision`: adds a decision as Proposed. A person approves it in Jira. */
 export async function proposeDecisionAction(payload: ActionPayload, context: unknown) {
   const created = await createDecision(payload, {
-    accountId: accountIdFrom(payload, context),
+    accountId: accountIdFrom(context),
     origin: 'ai',
     status: 'Proposed',
   });
@@ -173,7 +174,7 @@ export async function saveVerdictAction(payload: ActionPayload, context: unknown
   const saved = await saveDeepVerdict(
     issueKey,
     { status: payload.status, conflicts: payload.conflicts, summary: payload.summary },
-    accountIdFrom(payload, context),
+    accountIdFrom(context),
   );
   if (!saved.ok) return { saved: false, error: saved.error };
   console.log(`save-verdict stored ${saved.verdict.status} on ${issueKey}`);
