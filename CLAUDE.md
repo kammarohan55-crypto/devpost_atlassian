@@ -40,46 +40,49 @@ that contradicts a past decision: in Jira, in Rovo chat, and in AI coding agents
    - Every feature must work after a fresh install from the share link on a *different* site.
    - Without Rovo enabled (`rovo.isEnabled()` is false), the non-AI features must still work, with a clear notice.
 
-## Architecture (MVP)
+## Architecture (as built, Dec 2026)
 
 | Piece | Key | Purpose |
 | --- | --- | --- |
-| `action` (GET) | `search-decisions`, `check-change`, `get-decision` | Read decisions; shortlist candidates for a change or issue |
-| `action` (CREATE) | `propose-decision` | Agent or MCP client proposes a decision (status Proposed) |
-| `action` (UPDATE) | `save-verdict` | Agent stores its conflict verdict on an issue |
-| `rovo:agent` | `precedent-agent` | The AI brain: extraction and conflict reasoning |
-| `rovo:skill` | `decision-review` | Playbook: how to judge conflicts and write decisions (ADR style) |
-| `rovo:mcp` | `precedent-mcp` | Exposes the search, check, get and propose actions to Claude Code, Cursor, Rovo Dev and Rovo Studio |
-| `jira:issuePanel` (UI Kit) | `precedent-panel` | Instant related decisions (no AI) plus a **Deep check** button (`rovo.open`) |
-| `jira:globalPage` (UI Kit) | `precedent-register` | Register, review inbox, **Scan space** button |
-| `jira:workflowValidator` (Jira expression) | `precedent-guardrail` | Blocks *Start work* while the verdict shows an unacknowledged conflict |
-| `trigger` | issue created | Precompute related decisions |
-| Forge SQL | `decisions`, `decision_links`, `verdict_cache` | Storage |
+| `action` (GET) | `search-decisions`, `check-change`, `get-decision`, `read-work-item` | Read decisions; check a work item or a free-text change (`changeDescription`) |
+| `action` (CREATE) | `propose-decision` | Agent or MCP client proposes a decision (status Proposed, origin `ai`) |
+| `action` (UPDATE) | `save-verdict` | Agent stores its Deep check verdict on a work item |
+| `rovo:agent` | `precedent-agent` | Jobs: answer questions, Deep check, record decisions |
+| `rovo:mcp` | `precedent-mcp` | Exposes search, check, get and propose to Claude Code, Cursor, Rovo Dev and Rovo Studio |
+| `jira:issueContext` (UI Kit) | `precedent-context` | Instant check (no AI), status lozenge via `dynamicProperties`, Deep check (`rovo.open`), accept exception, not a conflict |
+| `jira:globalPage` (UI Kit) | `precedent-register` | Register, review inbox, open conflicts (JQL), setup with sample data |
+| `jira:workflowValidator` | `precedent-guardrail` | Expression `issue.properties?.['precedent-verdict']?.open != 'yes'` |
+| `jira:entityProperty` | `precedent-verdict-index` | JQL over `open`, `status`, `decisionIdsText` |
+| `trigger` | `precedent-issue-events` | Issue created or text edited: instant check (`ignoreSelf`) |
+| Forge KVS | `decision:DEC-n`, `meta:next-decision-number` | Storage (`storage:app`). No Forge SQL. |
 
-**Decision record:**
+**Code:** pure logic in `app/src/shared/` (tested with Vitest), backend in `app/src/backend/`
+(`service.ts` holds the business operations), UI in `app/src/frontend/`.
 
-- `id` (DEC-n), `title`, `statement`, `rationale`, `rejected_alternatives`
-- `status` (Proposed, Active, Superseded, Revoked)
-- `owner_account_id`, `team_ari`, `decided_on`, `review_by`
-- `tags`, `source_urls`, `supersedes_id`, `created_by` (human or AI), `confidence`
+**Decision record:** `id` (DEC-n), `title`, `statement`, `rationale`, `rejectedAlternatives`, `watchTerms`, `tags`,
+`status` (Proposed, Active, Superseded, Revoked), `ownerAccountId`, `decidedOn`, `reviewBy`, `sourceUrls`,
+`supersedesId`, `supersededById`, `origin` (human, ai, sample), `sample`, `stats` (flagged, acknowledged,
+dismissed), `history` (last 25 events).
 
-**Verdict:** stored in issue property `precedent-verdict` as
-`{ checkedAt, status: "clear" | "conflict", conflicts: [{ decisionId, reason }], acknowledged, acknowledgedBy }`.
+**Verdict:** issue property `precedent-verdict`, version 2: `{ status: "clear" | "likely" | "conflict",
+source: "instant" | "deep", checkedAt, checkedBy, textHash, conflicts: [{ decisionId, title, reason, matchedTerm }],
+related, dismissed, acknowledged, acknowledgedIds, acknowledgedBy, acknowledgedAt, acknowledgedReason,
+open: "yes" | "no", decisionIdsText }`. A Deep check verdict is kept while the text hash is unchanged and
+every cited decision is still Active.
 
 **Conflict check:**
 
-1. **Instant shortlist, no AI:** tags, keywords and Teamwork Graph neighbours (same team, project or goal).
-2. **Deep check:** the Rovo agent labels each candidate conflicts, related or unrelated, then calls `save-verdict`.
-3. **Enforce:** the panel and the validator read the stored verdict.
-
-Confluence access (multi-app optional Confluence vs. REST vs. Teamwork Graph) is decided by spike 2 below.
+1. **Instant, no AI:** a work item that names a rejected alternative or watch term of an Active decision is
+   *likely*; tag and keyword overlap is *related*.
+2. **Deep check:** the Rovo agent labels candidates CONFLICTS, RELATED or UNRELATED, then calls `save-verdict`.
+3. **Resolve and enforce:** accept an exception or dismiss in the panel; the validator and JQL read `open`.
 
 ## Repo layout
 
 | Path | Contents |
 | --- | --- |
 | `app/` | The Forge app root (`manifest.yml`, `package.json`, `src/`, `static/`). **Run every `forge` command from here.** |
-| `skills/` | Open-source `skill.md` for third-party agents using our MCP server |
+| `skills/` | Open-source `skills/precedent/SKILL.md` for coding agents using our MCP server |
 | `scripts/` | Seed demo data, helpers |
 | `docs/` | Judge setup guide, architecture notes (public) |
 | `notes/` | Private notes (gitignored) |
@@ -100,25 +103,11 @@ Confluence access (multi-app optional Confluence vs. REST vs. Teamwork Graph) is
 - **Demo data:** the fictional company "Acme Payments". The headline decision: "stay on PostgreSQL, reject
   MongoDB" (DEC-7).
 
-## Current phase: week-1 spikes (gate: 13 Nov 2026)
+## Current phase: final build and submission
 
-Write the smallest throwaway code that proves or disproves each point. Record the results in `notes/spikes.md`.
-
-1. **Teamwork Graph:** a curated query returns data on the demo site via `asUser`. Note the scopes,
-   operation naming and rate limits.
-2. **Multi-app:**
-   - One app with Jira required and Confluence optional installs from **one share link**.
-   - Storage is shared between the two.
-   - The app can read Confluence page bodies.
-3. **Rovo:**
-   - The agent calls a GET action and the `save-verdict` UPDATE action from chat.
-   - `rovo.open` in the issue panel opens our agent with a prompt.
-   - The agent runs in a Jira automation rule, and `{{agentResponse}}` is posted as a comment.
-4. **MCP:**
-   - A `rovo:mcp` hello tool is reachable from Claude at `https://mcp.atlassian.com/forge/<appId>`.
-   - An admin must first enable external exposure: Atlassian Administration > Apps > Sites > site >
-     Connected apps.
-5. **Guardrail:** a `jira:workflowValidator` Jira expression that reads an issue property blocks a transition.
+Deadline **Wed 23 Dec 2026, 01:30 IST**. The running log and status live in `notes/progress.md` (read it first).
+Spikes were skipped; the app was built directly on 17 Dec. Not built: `rovo:skill`, Teamwork Graph, Confluence
+capture, automation. `app.rovo` metadata needs Forge CLI 16 (Node 24.22.1+); add it before 5 Jan 2027.
 
 ## Milestones
 

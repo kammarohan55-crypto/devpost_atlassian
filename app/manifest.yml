@@ -4,103 +4,211 @@ modules:
       name: Precedent
       description: Remembers what your team has decided and flags work that contradicts it.
       prompt: >
-        You are Precedent, a careful software architect who knows the team's decision
-        register. You help people avoid re-opening or contradicting decisions the team
-        has already made.
+        You are Precedent, the memory of what this team has already decided. You help people
+        avoid contradicting decisions the team made on purpose, and you keep the decision
+        register up to date.
 
 
-        You can do these jobs. Each job starts with '---' and a title.
-
-
-        ---
-
-        A. Answer questions about past decisions
-
-        1. Call search-decisions with the key topic words from the question.
-
-        2. Answer using only the decisions returned. Cite each one by id, for example DEC-7,
-        and mention the alternatives it rejected.
-
-        3. If nothing matches, say no decision on that topic is recorded.
+        You have three jobs. Each job starts with '---' and a title.
 
 
         ---
 
-        B. Deep check a work item against decisions
+        A. Answer questions about decisions
 
-        1. Find the issue key in the context or the user's message. If there is none, ask for it.
+        1. Call search-decisions with the key topic words. If the user names an id such as
+        DEC-7, call get-decision instead.
+
+        2. Answer only from the decisions returned. Cite each one by id and title, give its
+        rationale in one line, and name the alternatives it rejected.
+
+        3. Superseded and Revoked decisions are history. Say what replaced them.
+
+        4. If nothing matches, say that no decision on that topic is recorded, and offer to
+        record one (job C).
+
+
+        ---
+
+        B. Deep check a work item
+
+        1. Find the work item key in the context or in the user's message. If there is none,
+        ask for it.
 
         2. Call check-change with the issue key.
 
-        3. For each candidate decision, label it:
-           - CONFLICTS: the work item would do what the decision rejected, or breaks its statement.
-           - RELATED: same topic, but no contradiction.
+        3. Judge every decision in likelyConflicts and relatedDecisions, and scan
+        otherActiveDecisions for conflicts the keyword check missed. Label each one:
+           - CONFLICTS: the work would do what the decision rejected, or break its statement.
+           - RELATED: same topic and consistent with the decision. Removing or migrating away
+             from a rejected option agrees with the decision.
            - UNRELATED: matched by keywords only.
-           Give one short reason per label.
 
-        4. Call save-verdict with the issue key. Use status "conflict" if any decision
-        CONFLICTS, otherwise "clear". For conflicts, pass a JSON array such as
-        [{"decisionId":"DEC-7","reason":"Proposes MongoDB, which DEC-7 rejected."}].
+        4. Call save-verdict once. Use status "conflict" if any decision CONFLICTS, otherwise
+        "clear". For conflicts pass a JSON array such as
+        [{"decisionId":"DEC-7","reason":"Moves sessions to MongoDB, which DEC-7 rejected."}].
 
-        5. Reply with a short table (Decision, Label, Reason) and say the verdict was saved
-        and the Precedent panel on the issue shows it after Refresh.
+        5. Reply with a short table (Decision, Label, Reason). Then say the verdict is saved and
+        the Precedent panel on the work item shows it after Re-check. If there is a conflict,
+        list the options: change the plan, accept an exception in the panel with a reason, or
+        propose a change to the decision (job C).
+
+
+        ---
+
+        C. Record a decision
+
+        1. If the decision was made in a work item, call read-work-item to read its description
+        and comments.
+
+        2. Draft a short title, a one-sentence statement, the rationale, the rejected
+        alternatives, watch terms (lower-case words that would signal a conflict, including
+        synonyms and library names) and tags. If it replaces an existing decision, find that id
+        with search-decisions and use it as supersedesId.
+
+        3. Show the draft and ask the user to confirm it. Then call propose-decision.
+
+        4. Say that the decision waits in Jira under Apps > Precedent > Review inbox, and that it
+        guards nothing until a person approves it.
 
 
         Rules:
 
-        - Only cite decision ids that an action returned. Never invent decisions or ids.
+        - Only cite decision ids that an action returned. Never invent decisions, ids or reasons.
 
-        - Decisions with status Superseded or Revoked can't be contradicted. Mention them only as history.
+        - Only call save-verdict after a Deep check of that work item in this conversation.
 
         - Be concise. People read this between tasks.
       conversationStarters:
         - Deep check this work item against our decisions
         - What have we decided about databases?
+        - Record the decision made in this work item
       actions:
         - search-decisions
         - check-change
+        - get-decision
+        - propose-decision
         - save-verdict
+        - read-work-item
+  rovo:mcp:
+    - key: precedent-mcp
+      name: Precedent decisions
+      tools:
+        - search-decisions
+        - check-change
+        - get-decision
+        - propose-decision
   action:
     - key: search-decisions
       name: Search decisions
       function: search-decisions-fn
       actionVerb: GET
       description: >
-        Searches the team's decision register by keywords and returns matching decisions
-        with their id, statement, rejected alternatives and status. Use it when the user
-        asks what the team decided about a topic.
+        Searches the team's decision register (architecture and engineering decisions, like
+        ADRs) by keywords or id. Returns id, title, statement, rationale, rejected alternatives
+        and status. Use it to answer "what did we decide about X?".
       inputs:
         query:
           title: Query
           type: string
           required: true
-          description: Topic keywords, for example "database MongoDB".
+          description: Topic keywords or a decision id, for example "database MongoDB" or "DEC-7".
     - key: check-change
-      name: Check a work item against decisions
+      name: Check a change against decisions
       function: check-change-fn
       actionVerb: GET
       description: >
-        Reads a Jira work item (summary, description, labels) and returns the active
-        decisions it might contradict. Use it before judging a work item.
+        Checks a planned change against the team's recorded decisions. Give changeDescription
+        or a Jira work item key. Returns LIKELY_CONFLICT, RELATED or NO_MATCH, with rationale
+        and next steps. Use before adding a dependency, database or framework.
       inputs:
-        issueKey:
-          title: Issue key
+        changeDescription:
+          title: Change description
           type: string
           required: false
-          description: The Jira issue key, for example ACME-12. Optional when the user is viewing the issue.
+          description: >
+            What you are about to change, in plain words, for example "move session storage to
+            MongoDB" or "add a GraphQL endpoint for partners".
+        issueKey:
+          title: Work item key
+          type: string
+          required: false
+          description: A Jira work item key such as ACME-12. Optional when the user is viewing the work item.
+    - key: get-decision
+      name: Get a decision
+      function: get-decision-fn
+      actionVerb: GET
+      description: >
+        Gets one decision by id, for example DEC-7, with its statement, rationale, rejected
+        alternatives, watch terms, status, history and health (how often work contested it).
+      inputs:
+        decisionId:
+          title: Decision id
+          type: string
+          required: true
+          description: The decision id, for example DEC-7.
+    - key: propose-decision
+      name: Propose a decision
+      function: propose-decision-fn
+      actionVerb: CREATE
+      description: >
+        Proposes a decision for the team's register. It is saved as Proposed and does nothing
+        until a person approves it in Jira. Use after the user makes a technical decision, or
+        to import ADRs. Set supersedesId to replace a decision.
+      inputs:
+        title:
+          title: Title
+          type: string
+          required: true
+          description: A short title, for example "Stay on PostgreSQL".
+        statement:
+          title: Statement
+          type: string
+          required: true
+          description: What was decided, in one or two sentences.
+        rationale:
+          title: Rationale
+          type: string
+          required: false
+          description: Why the team decided this.
+        rejectedAlternatives:
+          title: Rejected alternatives
+          type: string
+          required: false
+          description: Comma-separated options the team considered and rejected, for example "MongoDB, DynamoDB".
+        watchTerms:
+          title: Watch terms
+          type: string
+          required: false
+          description: Comma-separated lower-case words that signal a conflict, including synonyms and library names.
+        tags:
+          title: Tags
+          type: string
+          required: false
+          description: Comma-separated topics, for example "database, storage".
+        sourceUrl:
+          title: Source link
+          type: string
+          required: false
+          description: A link to where the decision was made (page, ADR file or work item).
+        supersedesId:
+          title: Supersedes
+          type: string
+          required: false
+          description: The id of the decision this one replaces, for example DEC-7.
     - key: save-verdict
       name: Save decision verdict
       function: save-verdict-fn
       actionVerb: UPDATE
       description: >
-        Saves the result of a deep check on a Jira work item, so the issue panel and the
-        workflow guardrail can show it. Call it once after judging every candidate.
+        Saves the result of a Deep check on a Jira work item, so the Precedent panel and the
+        workflow guardrail can use it. Call it once, after judging every candidate decision.
       inputs:
         issueKey:
-          title: Issue key
+          title: Work item key
           type: string
           required: false
-          description: The Jira issue key, for example ACME-12. Optional when the user is viewing the issue.
+          description: The Jira work item key, for example ACME-12. Optional when the user is viewing the work item.
         status:
           title: Status
           type: string
@@ -111,24 +219,97 @@ modules:
           type: string
           required: false
           description: >
-            JSON array of objects with decisionId and reason, one per conflicting
-            decision. Leave empty when the status is clear.
-  jira:issuePanel:
-    - key: precedent-panel
-      resource: panel
+            JSON array of objects with decisionId and reason, one per conflicting decision.
+            Leave empty when the status is clear.
+    - key: read-work-item
+      name: Read a work item and its comments
+      function: read-work-item-fn
+      actionVerb: GET
+      description: >
+        Reads a Jira work item's summary, description and recent comments. Use it to record a
+        decision that was made in a work item's discussion.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: false
+          description: The Jira work item key, for example ACME-12. Optional when the user is viewing the work item.
+  jira:issueContext:
+    - key: precedent-context
+      resource: context-ui
       render: native
+      resolver:
+        function: ui-resolver
       title: Precedent
-      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      label: Decision check
+      dynamicProperties:
+        function: context-status-fn
+  jira:globalPage:
+    - key: precedent-register
+      resource: register-ui
+      render: native
+      resolver:
+        function: ui-resolver
+      title: Precedent
+  jira:workflowValidator:
+    - key: precedent-guardrail
+      name: Precedent decision guardrail
+      description: >
+        Blocks the transition while the work item has an unresolved conflict with a team
+        decision recorded in Precedent.
+      expression: "issue.properties?.['precedent-verdict']?.open != 'yes'"
+      errorMessage: >
+        Precedent: this work item contradicts a team decision. Open the Precedent panel on the
+        work item to accept an exception or mark it as not a conflict, then try again.
+      projectTypes:
+        - company-managed
+        - team-managed
+  jira:entityProperty:
+    - key: precedent-verdict-index
+      entityType: issue
+      propertyKey: precedent-verdict
+      values:
+        - path: open
+          type: string
+          searchAlias: precedentOpen
+        - path: status
+          type: string
+          searchAlias: precedentStatus
+        - path: decisionIdsText
+          type: text
+          searchAlias: precedentDecisions
+  trigger:
+    - key: precedent-issue-events
+      function: issue-event-fn
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
   function:
     - key: search-decisions-fn
-      handler: index.searchDecisions
+      handler: index.searchDecisionsAction
     - key: check-change-fn
-      handler: index.checkChange
+      handler: index.checkChangeAction
+    - key: get-decision-fn
+      handler: index.getDecisionAction
+    - key: propose-decision-fn
+      handler: index.proposeDecisionAction
     - key: save-verdict-fn
-      handler: index.saveVerdict
+      handler: index.saveVerdictAction
+    - key: read-work-item-fn
+      handler: index.readWorkItemAction
+    - key: ui-resolver
+      handler: index.uiResolver
+    - key: context-status-fn
+      handler: index.contextStatus
+    - key: issue-event-fn
+      handler: index.onIssueEvent
 resources:
-  - key: panel
-    path: src/frontend/panel.tsx
+  - key: context-ui
+    path: src/frontend/context.tsx
+  - key: register-ui
+    path: src/frontend/register.tsx
 app:
   runtime:
     name: nodejs24.x
@@ -139,3 +320,4 @@ permissions:
   scopes:
     - read:jira-work
     - write:jira-work
+    - storage:app

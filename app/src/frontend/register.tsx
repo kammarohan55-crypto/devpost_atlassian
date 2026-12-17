@@ -1,0 +1,372 @@
+// Jira global page (UI Kit): the decision register, the review inbox for
+// AI-proposed decisions, open conflicts across projects, and setup.
+
+import React, { useCallback, useEffect, useState } from 'react';
+import ForgeReconciler, {
+  Box,
+  Button,
+  ButtonGroup,
+  CodeBlock,
+  EmptyState,
+  Heading,
+  Inline,
+  Link,
+  Lozenge,
+  ModalTransition,
+  SectionMessage,
+  Select,
+  Spinner,
+  Stack,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+  Text,
+  xcss,
+} from '@forge/react';
+import { invoke, rovo } from '@forge/bridge';
+import { REPO_URL, type Decision } from '../shared/types';
+import { cardStyle, ConflictsPanel, DecisionForm, DecisionTable, InboxList, type FormMode } from './registerParts';
+
+interface Setup {
+  ok: true;
+  isAdmin: boolean;
+  projects: Array<{ key: string; name: string }>;
+  decisionCount: number;
+  sampleCount: number;
+  mcpUrl: string;
+}
+
+type Flash = { appearance: 'success' | 'error'; text: string };
+type Result = { ok: true; [key: string]: unknown } | { ok: false; error: string };
+type Filter = 'active' | 'history' | 'all';
+
+const panelStyle = xcss({ paddingTop: 'space.200', width: '100%' });
+const selectStyle = xcss({ width: '320px' });
+
+const Step = (props: { title: string; children: React.ReactNode; right?: React.ReactNode }) => (
+  <Box xcss={cardStyle}>
+    <Stack space="space.100">
+      <Inline spread="space-between" alignBlock="center">
+        <Heading size="small">{props.title}</Heading>
+        {props.right ?? null}
+      </Inline>
+      {props.children}
+    </Stack>
+  </Box>
+);
+
+const SetupPanel = (props: {
+  setup: Setup | null;
+  busy: boolean;
+  onLoadSample: () => void;
+  onRemoveSample: () => void;
+  onFlash: (flash: Flash) => void;
+}) => {
+  const { setup } = props;
+  const [project, setProject] = useState<{ label: string; value: string } | null>(null);
+  const [created, setCreated] = useState<string[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [rovoOn, setRovoOn] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    rovo
+      .isEnabled()
+      .then(setRovoOn)
+      .catch(() => setRovoOn(false));
+  }, []);
+
+  if (!setup) return <Spinner label="Loading setup" />;
+
+  const createSamples = async () => {
+    if (!project) return;
+    setCreating(true);
+    try {
+      const result = (await invoke('createSampleIssues', { projectKey: project.value })) as Result & { created?: string[] };
+      if (result.ok) {
+        setCreated((result.created as string[]) ?? []);
+        props.onFlash({ appearance: 'success', text: 'Created two sample work items. Open them to see Precedent on the right.' });
+      } else props.onFlash({ appearance: 'error', text: result.error });
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const command = `claude mcp add --transport http precedent ${setup.mcpUrl}`;
+
+  return (
+    <Stack space="space.200">
+      <Step
+        title="1. Load the sample register"
+        right={<Lozenge appearance={setup.decisionCount > 0 ? 'success' : 'default'}>{`${setup.decisionCount} decisions`}</Lozenge>}
+      >
+        <Text>
+          Ten decisions from "Acme Payments", a fictional payments company. DEC-7 says to stay on PostgreSQL and rejects
+          MongoDB. One decision waits in the Review inbox.
+        </Text>
+        {setup.isAdmin ? (
+          <ButtonGroup>
+            <Button appearance="primary" isDisabled={props.busy || setup.decisionCount > 0} onClick={props.onLoadSample}>
+              Load sample data
+            </Button>
+            <Button appearance="subtle" isDisabled={props.busy || setup.sampleCount === 0} onClick={props.onRemoveSample}>
+              Remove sample data
+            </Button>
+          </ButtonGroup>
+        ) : (
+          <Text size="small">Ask a Jira admin to load or remove sample data.</Text>
+        )}
+        {setup.decisionCount > 0 && setup.sampleCount === 0 ? (
+          <Text size="small" color="color.text.subtle">
+            Your register already has decisions, so sample data stays off.
+          </Text>
+        ) : null}
+      </Step>
+
+      <Step title="2. See it on a work item">
+        <Text>
+          Create two sample work items: one that contradicts DEC-7 and one false alarm that a Deep check clears. Or write
+          any work item that mentions MongoDB, GraphQL or a manual deploy.
+        </Text>
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          <Box xcss={selectStyle}>
+            <Select
+              inputId="precedent-project"
+              placeholder="Pick a project"
+              options={setup.projects.map((p) => ({ label: `${p.name} (${p.key})`, value: p.key }))}
+              value={project}
+              onChange={(option: { label: string; value: string } | null) => setProject(option)}
+            />
+          </Box>
+          <Button appearance="primary" isDisabled={!project || creating || setup.decisionCount === 0} onClick={() => void createSamples()}>
+            Create sample work items
+          </Button>
+        </Inline>
+        {created.length > 0 ? (
+          <Inline space="space.100">
+            {created.map((key) => (
+              <Link key={key} href={`/browse/${key}`}>
+                {key}
+              </Link>
+            ))}
+          </Inline>
+        ) : null}
+      </Step>
+
+      <Step
+        title="3. Deep check with Rovo"
+        right={
+          rovoOn === null ? null : (
+            <Lozenge appearance={rovoOn ? 'success' : 'moved'}>{rovoOn ? 'Rovo is on' : 'Rovo is off'}</Lozenge>
+          )
+        }
+      >
+        <Text>
+          On a flagged work item, Deep check with Rovo asks the Precedent agent to judge each candidate decision and save
+          a verdict. Keyword matches can be wrong; the agent can tell "migrate to MongoDB" from "remove the MongoDB
+          driver". Without Rovo, everything else still works.
+        </Text>
+      </Step>
+
+      <Step title="4. Block risky transitions (optional)">
+        <Text>
+          A Jira admin adds the "Precedent decision guardrail" validator to a transition, for example "In Progress". The
+          transition is then blocked while the work item has an unresolved conflict. Accept an exception or mark "not a
+          conflict" to unblock it.
+        </Text>
+        <Text size="small">
+          Jira settings → Work items → Workflows → edit the workflow → select the transition → Add rule → Validate
+          details → Precedent decision guardrail → Update workflow.
+        </Text>
+      </Step>
+
+      <Step title="5. Connect AI coding agents (MCP)">
+        <Text>
+          Claude Code, Cursor and other MCP clients can check a planned change against your decisions before they write
+          code, and propose new decisions for your review.
+        </Text>
+        <Text size="small">
+          a. A site admin turns on Precedent's tools: admin.atlassian.com → Apps → Sites → your site → Connected apps →
+          Precedent → Tools.
+        </Text>
+        <Text size="small">b. Add the server to your client, then sign in when it asks (in Claude Code, run /mcp):</Text>
+        <CodeBlock language="bash" text={command} />
+        <Text size="small">
+          c. Give your agent the skill file so it checks before architectural changes:{' '}
+          <Link href={`${REPO_URL}/blob/main/skills/precedent/SKILL.md`} openNewTab>
+            skills/precedent/SKILL.md
+          </Link>
+        </Text>
+      </Step>
+    </Stack>
+  );
+};
+
+const App = () => {
+  const [decisions, setDecisions] = useState<Decision[] | null>(null);
+  const [setup, setSetup] = useState<Setup | null>(null);
+  const [tab, setTab] = useState(0);
+  const [filter, setFilter] = useState<Filter>('active');
+  const [form, setForm] = useState<FormMode | null>(null);
+  const [flash, setFlash] = useState<Flash | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const loadDecisions = useCallback(async () => {
+    const result = (await invoke('listDecisions')) as { ok: true; decisions: Decision[] };
+    setDecisions(result.decisions ?? []);
+  }, []);
+
+  const loadSetup = useCallback(async () => {
+    setSetup((await invoke('getSetup')) as Setup);
+  }, []);
+
+  useEffect(() => {
+    void loadDecisions();
+    void loadSetup();
+  }, [loadDecisions, loadSetup]);
+
+  const act = async (call: () => Promise<unknown>, success: string) => {
+    setBusy(true);
+    setFlash(null);
+    try {
+      const result = (await call()) as Result;
+      setFlash(result.ok ? { appearance: 'success', text: success } : { appearance: 'error', text: result.error });
+      await Promise.all([loadDecisions(), loadSetup()]);
+    } catch {
+      setFlash({ appearance: 'error', text: 'Something went wrong. Try again.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const approve = (d: Decision) =>
+    void act(() => invoke('changeStatus', { id: d.id, action: 'approve' }), `${d.id} is now Active and guards new work.`);
+  const reject = (d: Decision) =>
+    void act(() => invoke('changeStatus', { id: d.id, action: 'revoke' }), `${d.id} was rejected.`);
+  const revoke = (d: Decision) =>
+    void act(() => invoke('changeStatus', { id: d.id, action: 'revoke' }), `${d.id} is revoked and no longer guards work.`);
+  const loadSample = () =>
+    void act(() => invoke('loadSampleData'), 'Loaded the Acme Payments sample register. Next: create the sample work items.');
+  const removeSample = () => void act(() => invoke('removeSampleData'), 'Removed the sample decisions.');
+
+  const onSaved = (decision: Decision, kind: FormMode['kind']) => {
+    setForm(null);
+    const text =
+      kind === 'supersede'
+        ? `${decision.id} now replaces ${decision.supersedesId}.`
+        : kind === 'edit'
+          ? `Saved ${decision.id}.`
+          : `Recorded ${decision.id}. New work items are checked against it.`;
+    setFlash({ appearance: 'success', text });
+    void loadDecisions();
+    void loadSetup();
+  };
+
+  const all = decisions ?? [];
+  const active = all.filter((d) => d.status === 'Active');
+  const proposed = all.filter((d) => d.status === 'Proposed');
+  const history = all.filter((d) => d.status === 'Superseded' || d.status === 'Revoked');
+  const shown = filter === 'active' ? active : filter === 'history' ? history : all;
+
+  return (
+    <Stack space="space.200">
+      <Inline spread="space-between" alignBlock="center">
+        <Stack space="space.050">
+          <Heading size="large">Precedent</Heading>
+          <Text color="color.text.subtle">
+            Your team's decisions, checked against every work item and every AI coding agent.
+          </Text>
+        </Stack>
+        <Button appearance="primary" onClick={() => setForm({ kind: 'new' })}>
+          Record a decision
+        </Button>
+      </Inline>
+
+      {flash ? (
+        <SectionMessage appearance={flash.appearance === 'error' ? 'error' : 'success'}>
+          <Text>{flash.text}</Text>
+        </SectionMessage>
+      ) : null}
+
+      <Tabs id="precedent-tabs" selected={tab} onChange={(index: number) => setTab(index)}>
+        <TabList>
+          <Tab>{`Decisions (${active.length})`}</Tab>
+          <Tab>{`Review inbox (${proposed.length})`}</Tab>
+          <Tab>Open conflicts</Tab>
+          <Tab>Setup</Tab>
+        </TabList>
+
+        <TabPanel>
+          <Box xcss={panelStyle}>
+            {decisions === null ? (
+              <Spinner label="Loading decisions" />
+            ) : all.length === 0 ? (
+              <EmptyState
+                header="No decisions yet"
+                description="Record the decisions your team has made, or load the Acme Payments sample register from Setup."
+                primaryAction={
+                  <Button appearance="primary" onClick={() => setTab(3)}>
+                    Go to Setup
+                  </Button>
+                }
+              />
+            ) : (
+              <Stack space="space.150">
+                <ButtonGroup>
+                  <Button isSelected={filter === 'active'} onClick={() => setFilter('active')}>
+                    {`Active (${active.length})`}
+                  </Button>
+                  <Button isSelected={filter === 'history'} onClick={() => setFilter('history')}>
+                    {`History (${history.length})`}
+                  </Button>
+                  <Button isSelected={filter === 'all'} onClick={() => setFilter('all')}>
+                    {`All (${all.length})`}
+                  </Button>
+                </ButtonGroup>
+                <DecisionTable
+                  decisions={shown}
+                  busy={busy}
+                  onEdit={(d) => setForm({ kind: 'edit', decision: d })}
+                  onSupersede={(d) => setForm({ kind: 'supersede', decision: d })}
+                  onRevoke={revoke}
+                />
+              </Stack>
+            )}
+          </Box>
+        </TabPanel>
+
+        <TabPanel>
+          <Box xcss={panelStyle}>
+            <InboxList
+              decisions={proposed}
+              busy={busy}
+              onApprove={approve}
+              onReject={reject}
+              onEdit={(d) => setForm({ kind: 'edit', decision: d })}
+            />
+          </Box>
+        </TabPanel>
+
+        <TabPanel>
+          <Box xcss={panelStyle}>{tab === 2 ? <ConflictsPanel /> : null}</Box>
+        </TabPanel>
+
+        <TabPanel>
+          <Box xcss={panelStyle}>
+            <SetupPanel setup={setup} busy={busy} onLoadSample={loadSample} onRemoveSample={removeSample} onFlash={setFlash} />
+          </Box>
+        </TabPanel>
+      </Tabs>
+
+      <ModalTransition>
+        {form ? <DecisionForm mode={form} onClose={() => setForm(null)} onSaved={onSaved} /> : null}
+      </ModalTransition>
+    </Stack>
+  );
+};
+
+ForgeReconciler.render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);

@@ -1,0 +1,69 @@
+// Decision register in the Forge Key-Value Store. One key per decision, so
+// concurrent edits to different decisions never overwrite each other.
+
+import { kvs, WhereConditions } from '@forge/kvs';
+import type { Decision } from '../shared/types';
+import { decisionNumber } from '../shared/text';
+import { upgradeDecision } from '../shared/decisionFactory';
+
+const DECISION_PREFIX = 'decision:';
+const COUNTER_KEY = 'meta:next-decision-number';
+
+const keyFor = (id: string) => `${DECISION_PREFIX}${id}`;
+
+export async function listDecisions(): Promise<Decision[]> {
+  const out: Decision[] = [];
+  let cursor: string | undefined;
+  do {
+    let query = kvs.query().where('key', WhereConditions.beginsWith(DECISION_PREFIX)).limit(100);
+    if (cursor) query = query.cursor(cursor);
+    const page = await query.getMany<unknown>();
+    for (const result of page.results) {
+      const decision = upgradeDecision(result.value);
+      if (decision) out.push(decision);
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+  return out.sort((a, b) => decisionNumber(a.id) - decisionNumber(b.id));
+}
+
+export async function getDecision(id: string): Promise<Decision | null> {
+  return upgradeDecision(await kvs.get<unknown>(keyFor(id)));
+}
+
+export async function saveDecision(decision: Decision): Promise<void> {
+  await kvs.set(keyFor(decision.id), decision);
+}
+
+export async function deleteDecision(id: string): Promise<void> {
+  await kvs.delete(keyFor(id));
+}
+
+/**
+ * Stores a new decision under the next free DEC-n id. The write fails if the key
+ * exists, so two people creating decisions at once never share an id.
+ */
+export async function insertDecision(build: (id: string) => Decision, existing?: Decision[]): Promise<Decision> {
+  const known = existing ?? (await listDecisions());
+  const highest = known.reduce((max, d) => Math.max(max, decisionNumber(d.id) === Number.MAX_SAFE_INTEGER ? 0 : decisionNumber(d.id)), 0);
+  let next = Math.max((await kvs.get<number>(COUNTER_KEY)) ?? 1, highest + 1);
+  for (let attempt = 0; attempt < 5; attempt += 1, next += 1) {
+    const decision = build(`DEC-${next}`);
+    try {
+      await kvs.set(keyFor(decision.id), decision, { keyPolicy: 'FAIL_IF_EXISTS' });
+      await kvs.set(COUNTER_KEY, next + 1);
+      return decision;
+    } catch (error) {
+      console.warn(`insertDecision: ${decision.id} is taken, trying the next id`, String(error));
+    }
+  }
+  throw new Error('Could not allocate a decision id. Try again.');
+}
+
+/** Writes the sample register with its fixed ids (DEC-1 to DEC-10). */
+export async function insertSampleDecisions(decisions: Decision[]): Promise<void> {
+  for (const decision of decisions) await saveDecision(decision);
+  const highest = Math.max(...decisions.map((d) => decisionNumber(d.id)));
+  const current = (await kvs.get<number>(COUNTER_KEY)) ?? 1;
+  await kvs.set(COUNTER_KEY, Math.max(current, highest + 1));
+}

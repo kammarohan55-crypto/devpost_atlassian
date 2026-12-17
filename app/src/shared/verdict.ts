@@ -1,4 +1,4 @@
-import type { Conflict, Verdict, VerdictStatus } from './types';
+import type { Conflict, RelatedDecision, Verdict, VerdictSource, VerdictStatus } from './types';
 
 const ISSUE_KEY_RE = /^[A-Z][A-Z0-9_]*-[1-9]\d*$/;
 const DECISION_ID_RE = /^DEC-\d+$/;
@@ -20,11 +20,18 @@ export function resolveIssueKey(inputKey: unknown, contextKey: unknown): string 
   return normaliseKey(contextKey) ?? normaliseKey(inputKey);
 }
 
+/** Normalises a decision id such as "dec-7" to "DEC-7", or returns null. */
+export function normaliseDecisionId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const id = value.trim().toUpperCase();
+  return DECISION_ID_RE.test(id) ? id : null;
+}
+
 function toConflict(decisionId: unknown, reason: unknown): Conflict | null {
-  if (typeof decisionId !== 'string' || typeof reason !== 'string') return null;
-  const id = decisionId.trim().toUpperCase();
+  const id = normaliseDecisionId(decisionId);
+  if (!id || typeof reason !== 'string') return null;
   const text = reason.trim().slice(0, MAX_REASON);
-  if (!DECISION_ID_RE.test(id) || text.length === 0) return null;
+  if (text.length === 0) return null;
   return { decisionId: id, reason: text };
 }
 
@@ -59,43 +66,197 @@ export function parseConflicts(raw: unknown): Conflict[] {
     });
   }
 
-  return candidates.filter((c): c is Conflict => c !== null).slice(0, MAX_CONFLICTS);
+  const seen = new Set<string>();
+  return candidates
+    .filter((c): c is Conflict => c !== null)
+    .filter((c) => (seen.has(c.decisionId) ? false : (seen.add(c.decisionId), true)))
+    .slice(0, MAX_CONFLICTS);
 }
 
-export type BuildVerdictResult = { ok: true; verdict: Verdict } | { ok: false; error: string };
+export type DeepInputResult =
+  | { ok: true; status: 'clear' | 'conflict'; conflicts: Conflict[] }
+  | { ok: false; error: string };
 
 /**
- * Turns the agent's raw inputs into a verdict. New verdicts always start unacknowledged.
- * When `knownIds` is given, conflicts citing decisions outside the register are dropped,
- * so a hallucinated decision id can never block a transition.
+ * Validates the agent's save-verdict inputs. Conflicts citing decisions that are not
+ * Active in the register are dropped, so a hallucinated id can never block a transition.
  */
-export function buildVerdict(
+export function parseDeepInput(
   input: { status: unknown; conflicts?: unknown },
-  now: Date,
-  knownIds?: ReadonlySet<string>,
-): BuildVerdictResult {
+  activeIds: ReadonlySet<string>,
+): DeepInputResult {
   const status = typeof input.status === 'string' ? input.status.trim().toLowerCase() : '';
   if (status !== 'clear' && status !== 'conflict') {
     return { ok: false, error: 'status must be "clear" or "conflict"' };
   }
-
-  const parsed = status === 'conflict' ? parseConflicts(input.conflicts) : [];
-  const conflicts = knownIds ? parsed.filter((c) => knownIds.has(c.decisionId)) : parsed;
+  const conflicts =
+    status === 'conflict' ? parseConflicts(input.conflicts).filter((c) => activeIds.has(c.decisionId)) : [];
   if (status === 'conflict' && conflicts.length === 0) {
     return {
       ok: false,
-      error: 'a conflict verdict needs at least one conflict, e.g. "DEC-7: reason"',
+      error: 'a conflict verdict needs at least one Active decision, e.g. [{"decisionId":"DEC-7","reason":"..."}]',
     };
   }
+  return { ok: true, status, conflicts };
+}
 
+type VerdictCore = Omit<Verdict, 'open' | 'decisionIdsText'>;
+
+/** Adds the derived fields that JQL and the workflow validator read. */
+export function finalizeVerdict(core: VerdictCore): Verdict {
+  const unresolved = (core.status === 'likely' || core.status === 'conflict') && !core.acknowledged;
   return {
-    ok: true,
-    verdict: {
-      checkedAt: now.toISOString(),
-      status: status as VerdictStatus,
-      conflicts,
-      acknowledged: false,
-      acknowledgedBy: null,
-    },
+    ...core,
+    open: unresolved ? 'yes' : 'no',
+    decisionIdsText: core.conflicts.map((c) => c.decisionId.replace('-', '')).join(' '),
   };
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+function conflictList(value: unknown): Conflict[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const c = item as Record<string, unknown>;
+      const id = normaliseDecisionId(c.decisionId);
+      if (!id) return null;
+      const conflict: Conflict = { decisionId: id, reason: typeof c.reason === 'string' ? c.reason : '' };
+      if (typeof c.title === 'string') conflict.title = c.title;
+      if (typeof c.matchedTerm === 'string') conflict.matchedTerm = c.matchedTerm;
+      return conflict;
+    })
+    .filter((c): c is Conflict => c !== null);
+}
+
+/** Reads a stored property value (version 1 from the spike, or version 2). */
+export function coerceVerdict(raw: unknown): Verdict | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const v = raw as Record<string, unknown>;
+  const status = v.status === 'conflict' || v.status === 'likely' || v.status === 'clear' ? v.status : null;
+  if (!status) return null;
+  const related = Array.isArray(v.related)
+    ? (v.related as unknown[])
+        .map((r) => (r && typeof r === 'object' ? (r as Record<string, unknown>) : null))
+        .filter((r): r is Record<string, unknown> => !!r && typeof r.decisionId === 'string')
+        .map((r) => ({ decisionId: String(r.decisionId), title: typeof r.title === 'string' ? r.title : '' }))
+    : [];
+  return finalizeVerdict({
+    version: 2,
+    status: status as VerdictStatus,
+    source: (v.source === 'instant' ? 'instant' : 'deep') as VerdictSource,
+    checkedAt: typeof v.checkedAt === 'string' ? v.checkedAt : new Date(0).toISOString(),
+    checkedBy: typeof v.checkedBy === 'string' ? v.checkedBy : null,
+    textHash: typeof v.textHash === 'string' ? v.textHash : '',
+    conflicts: conflictList(v.conflicts),
+    related,
+    dismissed: strings(v.dismissed),
+    acknowledged: v.acknowledged === true,
+    acknowledgedIds: strings(v.acknowledgedIds),
+    acknowledgedBy: typeof v.acknowledgedBy === 'string' ? v.acknowledgedBy : null,
+    acknowledgedAt: typeof v.acknowledgedAt === 'string' ? v.acknowledgedAt : null,
+    acknowledgedReason: typeof v.acknowledgedReason === 'string' ? v.acknowledgedReason : null,
+  });
+}
+
+/** Keeps an acknowledgement only while it still covers every conflict. */
+function carryAcknowledgement(prev: Verdict | null, conflicts: Conflict[]) {
+  const covered =
+    !!prev &&
+    prev.acknowledged &&
+    conflicts.length > 0 &&
+    conflicts.every((c) => prev.acknowledgedIds.includes(c.decisionId));
+  return covered && prev
+    ? {
+        acknowledged: true,
+        acknowledgedIds: prev.acknowledgedIds,
+        acknowledgedBy: prev.acknowledgedBy,
+        acknowledgedAt: prev.acknowledgedAt,
+        acknowledgedReason: prev.acknowledgedReason,
+      }
+    : { acknowledged: false, acknowledgedIds: [], acknowledgedBy: null, acknowledgedAt: null, acknowledgedReason: null };
+}
+
+/**
+ * The verdict after an instant (keyword) check. A Deep check result is kept while
+ * the work item's text is unchanged, because it is the more precise judgement.
+ */
+export function nextInstantVerdict(
+  prev: Verdict | null,
+  input: { textHash: string; likely: Conflict[]; related: RelatedDecision[]; now: Date },
+): Verdict {
+  if (prev && prev.source === 'deep' && prev.textHash === input.textHash) return prev;
+  const dismissed = prev?.dismissed ?? [];
+  const conflicts = input.likely.filter((c) => !dismissed.includes(c.decisionId));
+  return finalizeVerdict({
+    version: 2,
+    status: conflicts.length > 0 ? 'likely' : 'clear',
+    source: 'instant',
+    checkedAt: input.now.toISOString(),
+    checkedBy: null,
+    textHash: input.textHash,
+    conflicts,
+    related: input.related,
+    dismissed,
+    ...carryAcknowledgement(prev, conflicts),
+  });
+}
+
+/** The verdict saved by the Rovo agent after a Deep check. */
+export function nextDeepVerdict(
+  prev: Verdict | null,
+  input: { status: 'clear' | 'conflict'; conflicts: Conflict[]; textHash: string; now: Date; by: string | null },
+): Verdict {
+  const conflicts = input.status === 'conflict' ? input.conflicts : [];
+  return finalizeVerdict({
+    version: 2,
+    status: input.status,
+    source: 'deep',
+    checkedAt: input.now.toISOString(),
+    checkedBy: input.by,
+    textHash: input.textHash,
+    conflicts,
+    related: prev?.related ?? [],
+    dismissed: (prev?.dismissed ?? []).filter((id) => !conflicts.some((c) => c.decisionId === id)),
+    ...carryAcknowledgement(prev, conflicts),
+  });
+}
+
+/** A person accepts the conflict as a deliberate exception. */
+export function acknowledgeVerdict(v: Verdict, input: { by: string | null; reason: string; now: Date }): Verdict {
+  return finalizeVerdict({
+    ...v,
+    acknowledged: true,
+    acknowledgedIds: v.conflicts.map((c) => c.decisionId),
+    acknowledgedBy: input.by,
+    acknowledgedAt: input.now.toISOString(),
+    acknowledgedReason: input.reason.trim().slice(0, 500),
+  });
+}
+
+/** A person says one flagged decision does not apply to this work item. */
+export function dismissInVerdict(v: Verdict, decisionId: string): Verdict {
+  const conflicts = v.conflicts.filter((c) => c.decisionId !== decisionId);
+  const dismissed = v.dismissed.includes(decisionId) ? v.dismissed : [...v.dismissed, decisionId];
+  const status: VerdictStatus = conflicts.length > 0 ? v.status : 'clear';
+  return finalizeVerdict({ ...v, status, conflicts, dismissed });
+}
+
+const ids = (list: Array<{ decisionId: string }>) => list.map((c) => c.decisionId).join(',');
+
+/** True when two verdicts carry the same meaning, so a write can be skipped. */
+export function sameVerdict(a: Verdict | null, b: Verdict | null): boolean {
+  if (!a || !b) return a === b;
+  return (
+    a.status === b.status &&
+    a.source === b.source &&
+    a.textHash === b.textHash &&
+    a.acknowledged === b.acknowledged &&
+    ids(a.conflicts) === ids(b.conflicts) &&
+    ids(a.related) === ids(b.related) &&
+    a.dismissed.join(',') === b.dismissed.join(',')
+  );
 }

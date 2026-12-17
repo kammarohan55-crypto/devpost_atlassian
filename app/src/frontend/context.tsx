@@ -1,0 +1,326 @@
+// Issue context panel (UI Kit). Shows, with zero clicks, whether this work item
+// contradicts a team decision, and lets people resolve it:
+// Deep check with Rovo, accept as an exception, or mark "not a conflict".
+// Without Rovo on the site, everything except the Deep check still works.
+
+import React, { useCallback, useEffect, useState } from 'react';
+import ForgeReconciler, {
+  Box,
+  Button,
+  Inline,
+  Label,
+  Lozenge,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalTitle,
+  ModalTransition,
+  SectionMessage,
+  Spinner,
+  Stack,
+  Text,
+  TextArea,
+  User,
+  xcss,
+} from '@forge/react';
+import { invoke, rovo, router } from '@forge/bridge';
+import { AGENT_KEY, AGENT_NAME, REGISTER_MODULE_KEY, type Verdict } from '../shared/types';
+
+interface PanelDecision {
+  id: string;
+  title: string;
+  statement: string;
+  rationale: string;
+  rejectedAlternatives: string[];
+  status: string;
+  ownerAccountId: string | null;
+  decidedOn: string | null;
+}
+
+type StatusResponse =
+  | { ok: true; issueKey: string; verdict: Verdict; decisions: PanelDecision[]; activeCount: number; registerSize: number }
+  | { ok: false; error: string };
+
+type Result = { ok: true } | { ok: false; error: string };
+
+const cardStyle = xcss({
+  borderColor: 'color.border',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderRadius: 'border.radius',
+  padding: 'space.150',
+});
+
+function when(iso: string | null): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+}
+
+const Header = ({ verdict }: { verdict: Verdict }) => {
+  const label = verdict.status === 'clear'
+    ? { text: 'Clear', appearance: 'success' as const }
+    : verdict.acknowledged
+      ? { text: 'Exception accepted', appearance: 'inprogress' as const }
+      : verdict.status === 'conflict'
+        ? { text: 'Conflict', appearance: 'removed' as const }
+        : { text: 'Likely conflict', appearance: 'moved' as const };
+  const source = verdict.source === 'deep' ? 'Deep check by Rovo' : 'Instant check';
+  return (
+    <Stack space="space.050">
+      <Inline space="space.100" alignBlock="center">
+        <Lozenge appearance={label.appearance}>
+          {label.text}
+        </Lozenge>
+        <Text size="small" color="color.text.subtle">
+          {`${source} · ${when(verdict.checkedAt)}`}
+        </Text>
+      </Inline>
+    </Stack>
+  );
+};
+
+const ConflictCard = (props: {
+  conflict: Verdict['conflicts'][number];
+  decision: PanelDecision | undefined;
+  canDismiss: boolean;
+  busy: boolean;
+  onDismiss: (id: string) => void;
+}) => {
+  const { conflict, decision } = props;
+  return (
+    <Box xcss={cardStyle}>
+      <Stack space="space.075">
+        <Text weight="bold">{`${conflict.decisionId} · ${decision?.title ?? conflict.title ?? ''}`}</Text>
+        <Text>{conflict.reason}</Text>
+        {decision?.statement ? <Text size="small">{`Decision: ${decision.statement}`}</Text> : null}
+        {decision?.rationale ? (
+          <Text size="small" color="color.text.subtle">
+            {`Why: ${decision.rationale}`}
+          </Text>
+        ) : null}
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          {decision?.ownerAccountId ? (
+            <Inline space="space.050" alignBlock="center">
+              <Text size="small" color="color.text.subtle">
+                Owner
+              </Text>
+              <User accountId={decision.ownerAccountId} />
+            </Inline>
+          ) : null}
+          {props.canDismiss ? (
+            <Button appearance="subtle" isDisabled={props.busy} onClick={() => props.onDismiss(conflict.decisionId)}>
+              Not a conflict
+            </Button>
+          ) : null}
+        </Inline>
+      </Stack>
+    </Box>
+  );
+};
+
+const App = () => {
+  const [state, setState] = useState<StatusResponse | null>(null);
+  const [rovoEnabled, setRovoEnabled] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [ackOpen, setAckOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setState(null);
+    try {
+      setState((await invoke('getIssueStatus')) as StatusResponse);
+    } catch {
+      setState({ ok: false, error: 'Could not load the decision check.' });
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    rovo
+      .isEnabled()
+      .then(setRovoEnabled)
+      .catch(() => setRovoEnabled(false));
+  }, [load]);
+
+  const run = async (call: () => Promise<Result>) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await call();
+      if (!result.ok) setMessage(result.error);
+      else await load();
+      return result.ok;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const dismiss = (decisionId: string) =>
+    void run(() => invoke('dismiss', { decisionId }) as Promise<Result>);
+
+  const acknowledge = async () => {
+    const ok = await run(() => invoke('acknowledge', { reason }) as Promise<Result>);
+    if (ok) {
+      setAckOpen(false);
+      setReason('');
+    }
+  };
+
+  const openRegister = () => void router.navigate({ target: 'module', moduleKey: REGISTER_MODULE_KEY });
+
+  if (!state) return <Spinner label="Checking decisions" />;
+  if (!state.ok) {
+    return (
+      <SectionMessage appearance="error">
+        <Text>{state.error}</Text>
+      </SectionMessage>
+    );
+  }
+
+  const { verdict, decisions, issueKey } = state;
+  const byId = new Map(decisions.map((d) => [d.id, d]));
+  const open = verdict.open === 'yes';
+  const deepCheck = () =>
+    void rovo.open({
+      type: 'forge',
+      agentKey: AGENT_KEY,
+      agentName: AGENT_NAME,
+      prompt: `Deep check ${issueKey} against our team's decisions, then save the verdict.`,
+    });
+
+  if (state.registerSize === 0) {
+    return (
+      <SectionMessage appearance="information" title="No decisions recorded yet">
+        <Stack space="space.100">
+          <Text>Record your team's decisions, or load the sample register, and Precedent checks every work item against them.</Text>
+          <Button appearance="primary" onClick={openRegister}>
+            Open Precedent
+          </Button>
+        </Stack>
+      </SectionMessage>
+    );
+  }
+
+  return (
+    <Stack space="space.200">
+      <Header verdict={verdict} />
+
+      {verdict.status === 'clear' ? (
+        <Text>{`No conflict with the team's ${state.activeCount} active decisions.`}</Text>
+      ) : (
+        <Stack space="space.100">
+          {verdict.conflicts.map((c) => (
+            <ConflictCard
+              key={c.decisionId}
+              conflict={c}
+              decision={byId.get(c.decisionId)}
+              canDismiss={open}
+              busy={busy}
+              onDismiss={dismiss}
+            />
+          ))}
+        </Stack>
+      )}
+
+      {verdict.acknowledged && verdict.status !== 'clear' ? (
+        <SectionMessage appearance="information" title="Exception accepted">
+          <Stack space="space.050">
+            <Text>{verdict.acknowledgedReason ?? ''}</Text>
+            <Inline space="space.050" alignBlock="center">
+              {verdict.acknowledgedBy ? <User accountId={verdict.acknowledgedBy} /> : null}
+              <Text size="small" color="color.text.subtle">
+                {when(verdict.acknowledgedAt)}
+              </Text>
+            </Inline>
+          </Stack>
+        </SectionMessage>
+      ) : null}
+
+      {message ? (
+        <SectionMessage appearance="warning">
+          <Text>{message}</Text>
+        </SectionMessage>
+      ) : null}
+
+      <Inline space="space.100" shouldWrap>
+        {rovoEnabled ? (
+          <Button appearance="primary" onClick={deepCheck}>
+            Deep check with Rovo
+          </Button>
+        ) : null}
+        {open ? (
+          <Button appearance={rovoEnabled ? 'default' : 'primary'} isDisabled={busy} onClick={() => setAckOpen(true)}>
+            Accept as exception
+          </Button>
+        ) : null}
+        <Button appearance="subtle" isDisabled={busy} onClick={() => void load()}>
+          Re-check
+        </Button>
+      </Inline>
+
+      {rovoEnabled === false ? (
+        <Text size="small" color="color.text.subtle">
+          Rovo is off on this site, so Deep check is hidden. The instant check, exceptions and the guardrail still work.
+        </Text>
+      ) : null}
+
+      {verdict.related.length > 0 ? (
+        <Stack space="space.050">
+          <Text size="small" weight="medium">
+            Related decisions
+          </Text>
+          {verdict.related.map((r) => (
+            <Text key={r.decisionId} size="small">{`${r.decisionId} · ${r.title}`}</Text>
+          ))}
+        </Stack>
+      ) : null}
+
+      <Button appearance="subtle" onClick={openRegister}>
+        Open the decision register
+      </Button>
+
+      <ModalTransition>
+        {ackOpen ? (
+          <Modal onClose={() => setAckOpen(false)}>
+            <ModalHeader>
+              <ModalTitle>Accept as an exception</ModalTitle>
+            </ModalHeader>
+            <ModalBody>
+              <Stack space="space.100">
+                <Text>
+                  {`Say why ${issueKey} may go against ${verdict.conflicts.map((c) => c.decisionId).join(', ')}. ` +
+                    "Your name, the date and the reason are saved on the work item and in the decision's history."}
+                </Text>
+                <Label labelFor="precedent-ack-reason">Reason</Label>
+                <TextArea
+                  id="precedent-ack-reason"
+                  value={reason}
+                  placeholder="For example: approved by the architecture group for a two-week spike."
+                  onChange={(event) => setReason(String(event.target.value ?? ''))}
+                />
+                {message ? <Text color="color.text.danger">{message}</Text> : null}
+              </Stack>
+            </ModalBody>
+            <ModalFooter>
+              <Button appearance="subtle" onClick={() => setAckOpen(false)}>
+                Cancel
+              </Button>
+              <Button appearance="primary" isDisabled={busy || reason.trim().length < 3} onClick={() => void acknowledge()}>
+                Accept exception
+              </Button>
+            </ModalFooter>
+          </Modal>
+        ) : null}
+      </ModalTransition>
+    </Stack>
+  );
+};
+
+ForgeReconciler.render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);

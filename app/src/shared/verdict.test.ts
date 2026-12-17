@@ -1,99 +1,137 @@
 import { describe, expect, it } from 'vitest';
-import { buildVerdict, parseConflicts, resolveIssueKey } from './verdict';
+import {
+  acknowledgeVerdict,
+  coerceVerdict,
+  dismissInVerdict,
+  nextDeepVerdict,
+  nextInstantVerdict,
+  parseConflicts,
+  parseDeepInput,
+  resolveIssueKey,
+  sameVerdict,
+} from './verdict';
+
+const now = new Date('2026-12-17T10:00:00Z');
+const dec7 = { decisionId: 'DEC-7', title: 'Stay on PostgreSQL', reason: 'Mentions "MongoDB".', matchedTerm: 'MongoDB' };
+const dec3 = { decisionId: 'DEC-3', title: 'REST', reason: 'Mentions "GraphQL".', matchedTerm: 'GraphQL' };
+const instant = (likely = [dec7], textHash = 'h1', prev = null as ReturnType<typeof coerceVerdict>) =>
+  nextInstantVerdict(prev, { textHash, likely, related: [], now });
 
 describe('resolveIssueKey', () => {
-  it('prefers the issue key from the Rovo context over the LLM input', () => {
-    expect(resolveIssueKey('ACME-99', 'ACME-7')).toBe('ACME-7');
+  it('prefers the deterministic context key over the LLM input', () => {
+    expect(resolveIssueKey('ACME-9', 'acme-12')).toBe('ACME-12');
   });
-
-  it('falls back to a valid input key, normalised to upper case', () => {
-    expect(resolveIssueKey(' acme-12 ', undefined)).toBe('ACME-12');
-  });
-
-  it('rejects malformed keys', () => {
-    expect(resolveIssueKey('not a key', undefined)).toBeNull();
-    expect(resolveIssueKey('ACME-12/../../x', undefined)).toBeNull();
-    expect(resolveIssueKey(undefined, 42)).toBeNull();
+  it('falls back to a well-formed input key and rejects junk', () => {
+    expect(resolveIssueKey(' acme-3 ', undefined)).toBe('ACME-3');
+    expect(resolveIssueKey('ACME-0', null)).toBeNull();
+    expect(resolveIssueKey('../secret', null)).toBeNull();
   });
 });
 
 describe('parseConflicts', () => {
-  it('parses a JSON array of conflicts', () => {
-    const raw = '[{"decisionId":"DEC-7","reason":"Proposes MongoDB, which DEC-7 rejected."}]';
-    expect(parseConflicts(raw)).toEqual([
-      { decisionId: 'DEC-7', reason: 'Proposes MongoDB, which DEC-7 rejected.' },
-    ]);
-  });
-
-  it('parses the plain-text fallback "DEC-n: reason; DEC-m: reason"', () => {
-    expect(parseConflicts('DEC-7: uses MongoDB; dec-3: adds GraphQL')).toEqual([
+  it('reads a JSON array and the plain-text form', () => {
+    expect(parseConflicts('[{"decisionId":"dec-7","reason":"MongoDB"}]')).toEqual([{ decisionId: 'DEC-7', reason: 'MongoDB' }]);
+    expect(parseConflicts('DEC-7: uses MongoDB; DEC-3 - adds GraphQL')).toEqual([
       { decisionId: 'DEC-7', reason: 'uses MongoDB' },
       { decisionId: 'DEC-3', reason: 'adds GraphQL' },
     ]);
   });
-
-  it('drops entries without a valid decision id and caps reason length', () => {
-    const long = 'x'.repeat(900);
-    const raw = JSON.stringify([
-      { decisionId: 'banana', reason: 'nope' },
-      { decisionId: 'DEC-1', reason: long },
-    ]);
-    const parsed = parseConflicts(raw);
-    expect(parsed).toHaveLength(1);
-    expect(parsed[0].reason.length).toBe(500);
-  });
-
-  it('returns an empty list for empty or missing input', () => {
-    expect(parseConflicts(undefined)).toEqual([]);
+  it('drops duplicates, bad ids and empty input', () => {
+    expect(parseConflicts('DEC-7: a; DEC-7: b; XYZ: c')).toEqual([{ decisionId: 'DEC-7', reason: 'a' }]);
     expect(parseConflicts('')).toEqual([]);
+    expect(parseConflicts(undefined)).toEqual([]);
   });
 });
 
-describe('buildVerdict', () => {
-  const now = new Date('2026-11-08T10:00:00.000Z');
-
-  it('builds a conflict verdict that starts unacknowledged', () => {
-    const result = buildVerdict({ status: 'Conflict', conflicts: 'DEC-7: uses MongoDB' }, now);
-    expect(result).toEqual({
-      ok: true,
-      verdict: {
-        checkedAt: '2026-11-08T10:00:00.000Z',
-        status: 'conflict',
-        conflicts: [{ decisionId: 'DEC-7', reason: 'uses MongoDB' }],
-        acknowledged: false,
-        acknowledgedBy: null,
-      },
-    });
+describe('parseDeepInput', () => {
+  const active = new Set(['DEC-7']);
+  it('accepts a conflict that cites an Active decision', () => {
+    const r = parseDeepInput({ status: 'Conflict', conflicts: 'DEC-7: MongoDB' }, active);
+    expect(r).toEqual({ ok: true, status: 'conflict', conflicts: [{ decisionId: 'DEC-7', reason: 'MongoDB' }] });
   });
-
-  it('clears conflicts when the status is clear', () => {
-    const result = buildVerdict({ status: 'clear', conflicts: 'DEC-7: ignored' }, now);
-    expect(result.ok && result.verdict.conflicts).toEqual([]);
+  it('rejects a conflict that only cites unknown decisions', () => {
+    expect(parseDeepInput({ status: 'conflict', conflicts: 'DEC-99: invented' }, active).ok).toBe(false);
   });
-
   it('rejects an unknown status', () => {
-    expect(buildVerdict({ status: 'maybe' }, now)).toEqual({
-      ok: false,
-      error: 'status must be "clear" or "conflict"',
+    expect(parseDeepInput({ status: 'maybe' }, active).ok).toBe(false);
+  });
+});
+
+describe('nextInstantVerdict', () => {
+  it('marks a keyword hit as an open likely conflict', () => {
+    const v = instant();
+    expect(v.status).toBe('likely');
+    expect(v.source).toBe('instant');
+    expect(v.open).toBe('yes');
+    expect(v.decisionIdsText).toBe('DEC7');
+  });
+  it('is clear when nothing matched', () => {
+    const v = instant([]);
+    expect(v.status).toBe('clear');
+    expect(v.open).toBe('no');
+  });
+  it('keeps a Deep check result while the text is unchanged', () => {
+    const deep = nextDeepVerdict(null, { status: 'clear', conflicts: [], textHash: 'h1', now, by: 'acc-1' });
+    expect(instant([dec7], 'h1', deep)).toBe(deep);
+    expect(instant([dec7], 'h2', deep).source).toBe('instant');
+  });
+  it('keeps an acknowledgement only while it covers every conflict', () => {
+    const acked = acknowledgeVerdict(instant(), { by: 'acc-1', reason: 'Approved spike', now });
+    expect(instant([dec7], 'h2', acked).acknowledged).toBe(true);
+    const widened = instant([dec7, dec3], 'h3', acked);
+    expect(widened.acknowledged).toBe(false);
+    expect(widened.open).toBe('yes');
+  });
+  it('remembers dismissed decisions', () => {
+    const dismissed = dismissInVerdict(instant(), 'DEC-7');
+    const again = instant([dec7], 'h2', dismissed);
+    expect(again.status).toBe('clear');
+    expect(again.dismissed).toEqual(['DEC-7']);
+  });
+});
+
+describe('acknowledge and dismiss', () => {
+  it('acknowledging closes the conflict and records who and why', () => {
+    const v = acknowledgeVerdict(instant(), { by: 'acc-1', reason: '  Approved by the architect  ', now });
+    expect(v.open).toBe('no');
+    expect(v.status).toBe('likely');
+    expect(v.acknowledgedReason).toBe('Approved by the architect');
+    expect(v.acknowledgedIds).toEqual(['DEC-7']);
+  });
+  it('dismissing the last conflict clears the verdict', () => {
+    const v = dismissInVerdict(instant([dec7, dec3]), 'DEC-7');
+    expect(v.status).toBe('likely');
+    const cleared = dismissInVerdict(v, 'DEC-3');
+    expect(cleared.status).toBe('clear');
+    expect(cleared.open).toBe('no');
+  });
+});
+
+describe('coerceVerdict', () => {
+  it('upgrades a version 1 property from the spike', () => {
+    const v = coerceVerdict({
+      checkedAt: '2026-11-08T00:00:00Z',
+      status: 'conflict',
+      conflicts: [{ decisionId: 'DEC-7', reason: 'x' }],
+      acknowledged: false,
+      acknowledgedBy: null,
     });
+    expect(v?.version).toBe(2);
+    expect(v?.source).toBe('deep');
+    expect(v?.open).toBe('yes');
   });
-
-  it('rejects a conflict verdict with no valid conflicts', () => {
-    expect(buildVerdict({ status: 'conflict', conflicts: '' }, now).ok).toBe(false);
+  it('returns null for junk', () => {
+    expect(coerceVerdict(null)).toBeNull();
+    expect(coerceVerdict({ status: 'nope' })).toBeNull();
   });
+});
 
-  it('drops decision ids the register does not know (hallucinated ids)', () => {
-    const known = new Set(['DEC-7']);
-    const result = buildVerdict(
-      { status: 'conflict', conflicts: 'DEC-7: uses MongoDB; DEC-404: made up' },
-      now,
-      known,
-    );
-    expect(result.ok && result.verdict.conflicts.map((c) => c.decisionId)).toEqual(['DEC-7']);
-  });
-
-  it('fails when every conflict id is unknown', () => {
-    const result = buildVerdict({ status: 'conflict', conflicts: 'DEC-404: made up' }, now, new Set(['DEC-7']));
-    expect(result.ok).toBe(false);
+describe('sameVerdict', () => {
+  it('ignores the timestamp but not the meaning', () => {
+    const a = instant();
+    const b = nextInstantVerdict(null, { textHash: 'h1', likely: [dec7], related: [], now: new Date() });
+    expect(sameVerdict(a, b)).toBe(true);
+    expect(sameVerdict(a, instant([]))).toBe(false);
+    expect(sameVerdict(null, null)).toBe(true);
   });
 });
