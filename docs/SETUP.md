@@ -28,8 +28,9 @@ You now have 10 decisions from "Acme Payments", a fictional payments company. Th
    - "Remove the leftover MongoDB driver from billing-service" (a false alarm, see step 5)
 
    You can also create your own work item that mentions MongoDB, GraphQL, RabbitMQ or a manual deploy.
-2. Open "Move the session store to MongoDB". On the right, the **Decision check** panel shows
-   **Likely conflict**. Expand it to see DEC-7, why the team decided it, and who owns it.
+2. Open "Move the session store to MongoDB". In the right column, under **Apps**, the **Precedent** row
+   shows the lozenge **Likely conflict**. Select it to expand the panel and see DEC-7, why the team
+   decided it, and who owns it.
 
 No AI was used: the instant check matches the options a decision rejected and its watch terms.
 
@@ -38,7 +39,7 @@ No AI was used: the instant check matches the options a decision rejected and it
 In the panel, pick one:
 
 - **Accept as exception**: give a reason (for example "approved spike, two weeks"). Your name, the date and
-  the reason are saved on the work item and in DEC-7's history. The lozenge turns to **Exception**.
+  the reason are saved on the work item and in DEC-7's history. The panel shows **Exception accepted**.
 - **Not a conflict**: dismisses DEC-7 for this work item only.
 
 Then open **Apps > Precedent**:
@@ -52,10 +53,13 @@ Then open **Apps > Precedent**:
 
 1. Open "Remove the leftover MongoDB driver from billing-service". The keyword check flags it, because it
    mentions MongoDB.
-2. Select **Deep check with Rovo**. Rovo chat opens with the Precedent agent. If Rovo asks to confirm
-   "Save decision verdict", confirm.
-3. The agent sees that removing MongoDB agrees with DEC-7, and saves the verdict **clear**.
-   Select **Re-check** in the panel to see it.
+2. Select **Deep check with Rovo**. Rovo chat opens beside the work item with the Precedent agent.
+   Rovo asks you to confirm "Save decision verdict": select **Confirm selected**.
+3. The agent sees that removing MongoDB agrees with DEC-7, and saves the verdict **clear** with a
+   one-line explanation. The panel updates by itself within a few seconds.
+
+Rovo chat needs a browser window about 1280 px wide or more. If nothing opens, widen the window, or open
+**Ask Rovo** in the top bar, pick **Precedent** and ask "Deep check" followed by the work item key.
 
 You can also chat with the agent: open Rovo, pick **Precedent**, and ask "What have we decided about databases?"
 
@@ -63,11 +67,13 @@ If Rovo is off, the panel says so and hides the Deep check button. Everything el
 
 ## 6. Block risky transitions (optional, company-managed project)
 
-1. Open **Jira settings > Work items > Workflows** and edit the workflow your project uses.
-2. Select the transition into *In Progress*, then **Add rule > Validate details >
-   Precedent decision guardrail**. Save, then update the workflow.
-3. Try to move "Move the session store to MongoDB" to *In Progress*. Jira blocks it with a message from
-   Precedent until the conflict is accepted as an exception or dismissed.
+1. Open the project's **Project settings > Workflows** and select **Edit workflow**.
+2. Select the transition into *In Progress* (in a simplified workflow: *Any status → In Progress*).
+   In the side panel, under **Rules**, select **+** next to **Validate details**, pick
+   **Precedent decision guardrail**, then **Select** and **Add**.
+3. Select **Update workflow**.
+4. Try to move "Move the session store to MongoDB" to *In Progress*. Jira refuses: *"Precedent: this work
+   item contradicts a team decision…"*. Accept an exception in the panel, then try again: it moves.
 
 ## 7. Connect an AI coding agent over MCP (optional)
 
@@ -91,8 +97,9 @@ For better behaviour, give the agent the skill file:
 
 ## Troubleshooting
 
-- **I don't see the Decision check panel.** It sits in the right column of the work item view, below the
-  details. In some layouts it is collapsed: select **Decision check** to expand it.
+- **I don't see the Decision check panel.** It sits in the right column of the work item view, under
+  **Apps**, as a row named **Precedent**. Select the row to expand it. On narrow windows it moves below
+  the description.
 - **The panel says "No decisions recorded yet".** Do step 2 first.
 - **"Sample data only loads into an empty register".** Your register already has decisions. Use
   **Remove sample data** (it removes only the sample) or add decisions yourself.
