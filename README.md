@@ -1,5 +1,7 @@
 # Precedent
 
+[![CI](https://github.com/kammarohan55-crypto/devpost_atlassian/actions/workflows/ci.yml/badge.svg)](https://github.com/kammarohan55-crypto/devpost_atlassian/actions/workflows/ci.yml)
+
 **Your team's decisions as guardrails, for people and for AI coding agents.**
 
 Teams decide things for good reasons: "stay on PostgreSQL", "public APIs are REST", "deploy only through CI".
@@ -15,10 +17,11 @@ Built for [Codegeist 2026](https://codegeist.devpost.com/) (Apps for Software Te
 | --- | --- |
 | **Every Jira work item** | A *Decision check* panel shows, with zero clicks, whether the work item contradicts an active decision. The instant check is deterministic and needs no AI. |
 | **Rovo** | *Deep check with Rovo* asks the Precedent agent to judge each candidate decision. It tells "migrate to MongoDB" (conflict) from "remove the old MongoDB driver" (agrees with the decision) and saves the verdict. |
-| **Resolution** | Accept an exception (with a reason), mark *not a conflict*, or supersede the decision. Who, when and why is recorded on the work item and in the decision's history. |
+| **Resolution** | Accept an exception (with a reason), mark *not a conflict*, or **propose a change to the decision** right from the work item. Who, when and why is recorded on the work item and in the decision's history. |
+| **Decisions that evolve** | A proposed change waits in the review inbox with a diff against the current decision. When a reviewer approves it, the old decision is superseded and Precedent rechecks every open conflict it caused, so work it no longer blocks is cleared at once. |
 | **Workflow guardrail** | An optional workflow validator blocks *Start work* while a conflict is unresolved. |
 | **AI coding agents (MCP)** | Claude Code, Cursor and Rovo Dev call `check-change` before they build. On a likely conflict the agent stops and explains the decision to the developer. Agents can also propose decisions, for example by importing ADR files. |
-| **Decision register** | A Jira page with the register, a review inbox for AI-proposed decisions, open conflicts across projects (JQL), decision health ("challenged 4 times, revisit?") and setup. |
+| **Decision register** | A Jira page with the register, a review inbox for proposed decisions, open conflicts across projects (JQL) and setup. **Decision health** turns conflicts into feedback: "Teams accepted 3 exceptions. Is it still the right call?", "4 false alarms. Tighten its watch terms?", "Its review date has passed." |
 
 ## How it works
 
@@ -63,12 +66,15 @@ See **[docs/SETUP.md](docs/SETUP.md)** for the step-by-step guide (install, samp
 
 For coding agents, use the open-source skill file **[skills/precedent/SKILL.md](skills/precedent/SKILL.md)**.
 
+Precedent's own architecture decisions are in **[docs/decisions](docs/decisions/README.md)** as ADRs. We keep them
+in Precedent as well, and the coding agent that builds Precedent checks its changes against them over MCP.
+
 ## Develop
 
 ```bash
 cd app
 npm install
-npm test          # Vitest: matcher, verdict and input logic
+npm test          # Vitest: matcher, verdict, revision, health and input logic
 npm run typecheck
 forge lint
 forge deploy -e development
