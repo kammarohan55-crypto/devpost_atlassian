@@ -7,8 +7,8 @@ import type { Decision } from '../shared/types';
 import { MCP_URL } from '../shared/types';
 import { SAMPLE_ISSUES } from '../shared/sampleData';
 import { normaliseDecisionId } from '../shared/verdict';
-import { listDecisions } from './store';
-import { createIssue, isJiraAdmin, listProjects, searchOpenConflicts } from './jira';
+import { getDeepRequest, listDecisions, markDeepRequest } from './store';
+import { createIssue, isJiraAdmin, listProjects, readVerdict, searchOpenConflicts } from './jira';
 import {
   acknowledgeIssue,
   changeDecisionStatus,
@@ -43,7 +43,7 @@ const panelView = (d: Decision) => ({
 resolver.define('getIssueStatus', async ({ context }) => {
   const issueKey = issueKeyOf(context);
   if (!issueKey) return NOT_ON_ISSUE;
-  const checked = await checkIssue(issueKey, 'user');
+  const [checked, deepRequestedAt] = await Promise.all([checkIssue(issueKey, 'user'), getDeepRequest(issueKey)]);
   if (!checked.ok) return checked;
   const { verdict, decisions } = checked.check;
   const wanted = new Set([...verdict.conflicts, ...verdict.related].map((c) => c.decisionId));
@@ -54,7 +54,24 @@ resolver.define('getIssueStatus', async ({ context }) => {
     decisions: decisions.filter((d) => wanted.has(d.id)).map(panelView),
     activeCount: decisions.filter((d) => d.status === 'Active').length,
     registerSize: decisions.length,
+    deepRequestedAt,
   };
+});
+
+// The panel records that someone started a Deep check, so it can keep waiting after a reload.
+resolver.define('requestDeepCheck', async ({ context }) => {
+  const issueKey = issueKeyOf(context);
+  if (!issueKey) return NOT_ON_ISSUE;
+  await markDeepRequest(issueKey, new Date().toISOString());
+  return { ok: true };
+});
+
+// Cheap poll while a Deep check runs: reads only the stored verdict's timestamp.
+resolver.define('getVerdictStamp', async ({ context }) => {
+  const issueKey = issueKeyOf(context);
+  if (!issueKey) return NOT_ON_ISSUE;
+  const verdict = await readVerdict(issueKey, 'user');
+  return { ok: true, source: verdict?.source ?? null, checkedAt: verdict?.checkedAt ?? null };
 });
 
 resolver.define('acknowledge', async ({ payload, context }) => {

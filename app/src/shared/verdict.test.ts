@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   acknowledgeVerdict,
+  clearedByDeep,
   coerceVerdict,
   dismissInVerdict,
   nextDeepVerdict,
@@ -9,6 +10,7 @@ import {
   parseDeepInput,
   resolveIssueKey,
   sameVerdict,
+  shouldWaitForDeep,
 } from './verdict';
 
 const now = new Date('2026-12-17T10:00:00Z');
@@ -47,7 +49,7 @@ describe('parseDeepInput', () => {
   const active = new Set(['DEC-7']);
   it('accepts a conflict that cites an Active decision', () => {
     const r = parseDeepInput({ status: 'Conflict', conflicts: 'DEC-7: MongoDB' }, active);
-    expect(r).toEqual({ ok: true, status: 'conflict', conflicts: [{ decisionId: 'DEC-7', reason: 'MongoDB' }] });
+    expect(r).toEqual({ ok: true, status: 'conflict', conflicts: [{ decisionId: 'DEC-7', reason: 'MongoDB' }], summary: null });
   });
   it('rejects a conflict that only cites unknown decisions', () => {
     expect(parseDeepInput({ status: 'conflict', conflicts: 'DEC-99: invented' }, active).ok).toBe(false);
@@ -71,7 +73,7 @@ describe('nextInstantVerdict', () => {
     expect(v.open).toBe('no');
   });
   it('keeps a Deep check result while the text is unchanged', () => {
-    const deep = nextDeepVerdict(null, { status: 'clear', conflicts: [], textHash: 'h1', now, by: 'acc-1' });
+    const deep = nextDeepVerdict(null, { status: 'clear', conflicts: [], textHash: 'h1', now, by: 'acc-1', summary: null });
     expect(instant([dec7], 'h1', deep)).toBe(deep);
     expect(instant([dec7], 'h2', deep).source).toBe('instant');
   });
@@ -133,5 +135,53 @@ describe('sameVerdict', () => {
     expect(sameVerdict(a, b)).toBe(true);
     expect(sameVerdict(a, instant([]))).toBe(false);
     expect(sameVerdict(null, null)).toBe(true);
+  });
+});
+
+describe('Deep check summary and cleared flags', () => {
+  const active = new Set(['DEC-7', 'DEC-3']);
+  it('keeps a short summary from the agent', () => {
+    const parsed = parseDeepInput({ status: 'clear', summary: '  DEC-7 is related: removing MongoDB agrees with it.  ' }, active);
+    expect(parsed.ok && parsed.summary).toBe('DEC-7 is related: removing MongoDB agrees with it.');
+    const long = parseDeepInput({ status: 'clear', summary: 'x'.repeat(900) }, active);
+    expect(long.ok && long.summary?.length).toBe(300);
+    const none = parseDeepInput({ status: 'clear', summary: 42 }, active);
+    expect(none.ok && none.summary).toBeNull();
+  });
+  it('stores the summary on a deep verdict and drops it on a new instant verdict', () => {
+    const deep = nextDeepVerdict(instant(), { status: 'clear', conflicts: [], textHash: 'h1', now, by: 'u1', summary: 'Agrees with DEC-7.' });
+    expect(deep.summary).toBe('Agrees with DEC-7.');
+    expect(coerceVerdict(JSON.parse(JSON.stringify(deep)))?.summary).toBe('Agrees with DEC-7.');
+    expect(instant([dec7], 'h2', deep).summary).toBeNull();
+    expect(instant([dec7], 'h1', deep).summary).toBe('Agrees with DEC-7.');
+  });
+  it('lists the flags a Deep check cleared, which count as false alarms', () => {
+    const before = instant([dec7, dec3]);
+    const deep = nextDeepVerdict(before, {
+      status: 'conflict',
+      conflicts: [{ decisionId: 'DEC-3', reason: 'Adds GraphQL.' }],
+      textHash: 'h1',
+      now,
+      by: null,
+      summary: null,
+    });
+    expect(clearedByDeep(before, deep)).toEqual(['DEC-7']);
+    expect(clearedByDeep(null, deep)).toEqual([]);
+    expect(clearedByDeep(instant([]), deep)).toEqual([]);
+  });
+});
+
+describe('shouldWaitForDeep', () => {
+  const requested = '2026-12-17T10:00:00.000Z';
+  const at = (iso: string) => new Date(iso);
+  it('waits after a recent request until a newer deep verdict arrives', () => {
+    expect(shouldWaitForDeep(instant(), requested, at('2026-12-17T10:01:00Z'))).toBe(true);
+    const deep = nextDeepVerdict(instant(), { status: 'clear', conflicts: [], textHash: 'h1', now: at('2026-12-17T10:00:30Z'), by: null, summary: null });
+    expect(shouldWaitForDeep(deep, requested, at('2026-12-17T10:01:00Z'))).toBe(false);
+  });
+  it('stops waiting after three minutes or without a request', () => {
+    expect(shouldWaitForDeep(instant(), requested, at('2026-12-17T10:03:01Z'))).toBe(false);
+    expect(shouldWaitForDeep(instant(), null, at('2026-12-17T10:01:00Z'))).toBe(false);
+    expect(shouldWaitForDeep(instant(), 'junk', at('2026-12-17T10:01:00Z'))).toBe(false);
   });
 });

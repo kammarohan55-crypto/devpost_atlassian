@@ -26,6 +26,7 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke, rovo, router } from '@forge/bridge';
 import { AGENT_KEY, AGENT_NAME, REGISTER_MODULE_KEY, type Verdict } from '../shared/types';
+import { shouldWaitForDeep } from '../shared/verdict';
 
 interface PanelDecision {
   id: string;
@@ -39,7 +40,15 @@ interface PanelDecision {
 }
 
 type StatusResponse =
-  | { ok: true; issueKey: string; verdict: Verdict; decisions: PanelDecision[]; activeCount: number; registerSize: number }
+  | {
+      ok: true;
+      issueKey: string;
+      verdict: Verdict;
+      decisions: PanelDecision[];
+      activeCount: number;
+      registerSize: number;
+      deepRequestedAt: string | null;
+    }
   | { ok: false; error: string };
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -69,14 +78,12 @@ const Header = ({ verdict }: { verdict: Verdict }) => {
   const source = verdict.source === 'deep' ? 'Deep check by Rovo' : 'Instant check';
   return (
     <Stack space="space.050">
-      <Inline space="space.100" alignBlock="center">
-        <Lozenge appearance={label.appearance}>
-          {label.text}
-        </Lozenge>
-        <Text size="small" color="color.text.subtle">
-          {`${source} · ${when(verdict.checkedAt)}`}
-        </Text>
+      <Inline>
+        <Lozenge appearance={label.appearance}>{label.text}</Lozenge>
       </Inline>
+      <Text size="small" color="color.text.subtle">
+        {`${source} · ${when(verdict.checkedAt)}`}
+      </Text>
     </Stack>
   );
 };
@@ -127,11 +134,17 @@ const App = () => {
   const [ackOpen, setAckOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  // checkedAt of the verdict when a Deep check started; the panel refreshes when it changes.
+  const [waitingSince, setWaitingSince] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setState(null);
     try {
-      setState((await invoke('getIssueStatus')) as StatusResponse);
+      const next = (await invoke('getIssueStatus')) as StatusResponse;
+      setState(next);
+      if (next.ok && shouldWaitForDeep(next.verdict, next.deepRequestedAt, new Date())) {
+        setWaitingSince(next.verdict.checkedAt);
+      }
     } catch {
       setState({ ok: false, error: 'Could not load the decision check.' });
     }
@@ -144,6 +157,27 @@ const App = () => {
       .then(setRovoEnabled)
       .catch(() => setRovoEnabled(false));
   }, [load]);
+
+  useEffect(() => {
+    if (waitingSince === null) return undefined;
+    let tries = 0;
+    const timer = setInterval(() => {
+      tries += 1;
+      if (tries > 45) {
+        setWaitingSince(null);
+        return;
+      }
+      void (invoke('getVerdictStamp') as Promise<{ ok: boolean; source?: string | null; checkedAt?: string | null }>)
+        .then((stamp) => {
+          if (stamp.ok && stamp.source === 'deep' && stamp.checkedAt && stamp.checkedAt !== waitingSince) {
+            setWaitingSince(null);
+            void load();
+          }
+        })
+        .catch(() => undefined);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [waitingSince, load]);
 
   const run = async (call: () => Promise<Result>) => {
     setBusy(true);
@@ -183,13 +217,22 @@ const App = () => {
   const { verdict, decisions, issueKey } = state;
   const byId = new Map(decisions.map((d) => [d.id, d]));
   const open = verdict.open === 'yes';
-  const deepCheck = () =>
-    void rovo.open({
-      type: 'forge',
-      agentKey: AGENT_KEY,
-      agentName: AGENT_NAME,
-      prompt: `Deep check ${issueKey} against our team's decisions, then save the verdict.`,
-    });
+  const deepCheck = () => {
+    setMessage(null);
+    setWaitingSince(verdict.checkedAt);
+    void invoke('requestDeepCheck').catch(() => undefined);
+    rovo
+      .open({
+        type: 'forge',
+        agentKey: AGENT_KEY,
+        agentName: AGENT_NAME,
+        prompt: `Deep check ${issueKey} against our team's decisions, then save the verdict.`,
+      })
+      .catch(() => {
+        setWaitingSince(null);
+        setMessage(`Rovo chat could not open here. Open Rovo from the top bar and ask: "Deep check ${issueKey}".`);
+      });
+  };
 
   if (state.registerSize === 0) {
     return (
@@ -207,6 +250,10 @@ const App = () => {
   return (
     <Stack space="space.200">
       <Header verdict={verdict} />
+
+      {verdict.source === 'deep' && verdict.summary ? (
+        <Text>{`Rovo: ${verdict.summary}`}</Text>
+      ) : null}
 
       {verdict.status === 'clear' ? (
         <Text>{`No conflict with the team's ${state.activeCount} active decisions.`}</Text>
@@ -243,6 +290,15 @@ const App = () => {
         <SectionMessage appearance="warning">
           <Text>{message}</Text>
         </SectionMessage>
+      ) : null}
+
+      {waitingSince !== null ? (
+        <Inline space="space.100" alignBlock="center">
+          <Spinner size="small" label="Waiting for Rovo" />
+          <Text size="small" color="color.text.subtle">
+            Waiting for Rovo's verdict. This panel updates when the agent saves it.
+          </Text>
+        </Inline>
       ) : null}
 
       <Inline space="space.100" shouldWrap>

@@ -67,3 +67,20 @@ export async function insertSampleDecisions(decisions: Decision[]): Promise<void
   const current = (await kvs.get<number>(COUNTER_KEY)) ?? 1;
   await kvs.set(COUNTER_KEY, Math.max(current, highest + 1));
 }
+
+// A short-lived marker that someone started a Deep check on a work item. The panel
+// reads it after Jira reloads the panel, and the Deep check clears it on save.
+const DEEP_REQUEST_PREFIX = 'deep-request:';
+
+export async function markDeepRequest(issueKey: string, at: string): Promise<void> {
+  await kvs.set(`${DEEP_REQUEST_PREFIX}${issueKey}`, at);
+}
+
+export async function getDeepRequest(issueKey: string): Promise<string | null> {
+  const value = await kvs.get<string>(`${DEEP_REQUEST_PREFIX}${issueKey}`);
+  return typeof value === 'string' ? value : null;
+}
+
+export async function clearDeepRequest(issueKey: string): Promise<void> {
+  await kvs.delete(`${DEEP_REQUEST_PREFIX}${issueKey}`);
+}

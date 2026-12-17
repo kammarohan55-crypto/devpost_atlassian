@@ -47,9 +47,11 @@ modules:
         4. Call save-verdict once. Use status "conflict" if any decision CONFLICTS, otherwise
         "clear". For conflicts pass a JSON array such as
         [{"decisionId":"DEC-7","reason":"Moves sessions to MongoDB, which DEC-7 rejected."}].
+        Always pass summary: one sentence a teammate reads on the work item, for example
+        "DEC-7 is related, not a conflict: removing the MongoDB driver agrees with it."
 
         5. Reply with a short table (Decision, Label, Reason). Then say the verdict is saved and
-        the Precedent panel on the work item shows it after Re-check. If there is a conflict,
+        the Precedent panel on the work item shows it. If there is a conflict,
         list the options: change the plan, accept an exception in the panel with a reason, or
         propose a change to the decision (job C).
 
@@ -221,6 +223,11 @@ modules:
           description: >
             JSON array of objects with decisionId and reason, one per conflicting decision.
             Leave empty when the status is clear.
+        summary:
+          title: Summary
+          type: string
+          required: false
+          description: One sentence that explains the verdict to the team, shown on the work item.
     - key: read-work-item
       name: Read a work item and its comments
       function: read-work-item-fn

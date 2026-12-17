@@ -7,6 +7,7 @@ import { instantCheck, likelyReason } from '../shared/matcher';
 import { hashText } from '../shared/text';
 import {
   acknowledgeVerdict,
+  clearedByDeep,
   dismissInVerdict,
   nextDeepVerdict,
   nextInstantVerdict,
@@ -17,7 +18,15 @@ import {
 import { newDecision, sampleToDecision, withEvent } from '../shared/decisionFactory';
 import { normalizeDraft } from '../shared/decisionInput';
 import { SAMPLE_DECISIONS } from '../shared/sampleData';
-import { deleteDecision, getDecision, insertDecision, insertSampleDecisions, listDecisions, saveDecision } from './store';
+import {
+  clearDeepRequest,
+  deleteDecision,
+  getDecision,
+  insertDecision,
+  insertSampleDecisions,
+  listDecisions,
+  saveDecision,
+} from './store';
 import { readIssue, readVerdict, writeVerdict, type Actor, type IssueText } from './jira';
 
 export type Failure = { ok: false; error: string };
@@ -95,7 +104,7 @@ export async function checkIssue(issueKey: string, readAs: Actor): Promise<{ ok:
 /** Stores the Rovo agent's Deep check verdict. Runs with the user's permissions. */
 export async function saveDeepVerdict(
   issueKey: string,
-  input: { status: unknown; conflicts?: unknown },
+  input: { status: unknown; conflicts?: unknown; summary?: unknown },
   accountId: string | null,
 ): Promise<{ ok: true; verdict: Verdict } | Failure> {
   const issue = await readIssue(issueKey, 'user');
@@ -114,10 +123,16 @@ export async function saveDeepVerdict(
     textHash: hashText(issue.value.text),
     now: new Date(),
     by: accountId,
+    summary: parsed.summary,
   });
   const written = await writeVerdict(issueKey, next, 'user');
   if (!written.ok) return fail(`${written.error} Saving a verdict needs permission to edit the work item.`);
   await recordNewFlags(prev, next, issueKey, accountId, 'Rovo deep check');
+  await clearDeepRequest(issueKey).catch(() => undefined);
+  const cleared = clearedByDeep(prev, next);
+  if (cleared.length > 0) {
+    await recordEvent(cleared, 'dismissed', { by: accountId, issueKey, note: 'Cleared by a Rovo deep check' });
+  }
   return { ok: true, verdict: next };
 }
 

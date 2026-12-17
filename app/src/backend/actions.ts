@@ -170,7 +170,11 @@ export async function proposeDecisionAction(payload: ActionPayload, context: unk
 export async function saveVerdictAction(payload: ActionPayload, context: unknown) {
   const issueKey = issueKeyFrom(payload);
   if (!issueKey) return { saved: false, error: 'No valid issue key. Ask the user which work item this verdict is for.' };
-  const saved = await saveDeepVerdict(issueKey, { status: payload.status, conflicts: payload.conflicts }, accountIdFrom(payload, context));
+  const saved = await saveDeepVerdict(
+    issueKey,
+    { status: payload.status, conflicts: payload.conflicts, summary: payload.summary },
+    accountIdFrom(payload, context),
+  );
   if (!saved.ok) return { saved: false, error: saved.error };
   console.log(`save-verdict stored ${saved.verdict.status} on ${issueKey}`);
   return {
@@ -178,7 +182,7 @@ export async function saveVerdictAction(payload: ActionPayload, context: unknown
     issueKey,
     status: saved.verdict.status,
     conflicts: saved.verdict.conflicts,
-    note: 'The Precedent panel on the work item shows this verdict after a refresh.',
+    note: 'The Precedent panel on the work item now shows this verdict.',
   };
 }
 

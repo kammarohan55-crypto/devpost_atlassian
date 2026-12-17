@@ -90,6 +90,8 @@ export interface Verdict {
   open: 'yes' | 'no';
   /** Decision ids without the hyphen ("DEC7 DEC3"), indexed as text for JQL. */
   decisionIdsText: string;
+  /** The Rovo agent's one-line explanation of a Deep check verdict. */
+  summary: string | null;
 }
 
 export const VERDICT_PROPERTY_KEY = 'precedent-verdict';

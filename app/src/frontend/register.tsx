@@ -85,7 +85,11 @@ const SetupPanel = (props: {
       const result = (await invoke('createSampleIssues', { projectKey: project.value })) as Result & { created?: string[] };
       if (result.ok) {
         setCreated((result.created as string[]) ?? []);
-        props.onFlash({ appearance: 'success', text: 'Created two sample work items. Open them to see Precedent on the right.' });
+        const keys = (result.created as string[]) ?? [];
+        props.onFlash({
+          appearance: 'success',
+          text: `Created ${keys.join(' and ')}. Open them to see the Precedent panel on the work item.`,
+        });
       } else props.onFlash({ appearance: 'error', text: result.error });
     } finally {
       setCreating(false);
@@ -175,8 +179,8 @@ const SetupPanel = (props: {
           conflict" to unblock it.
         </Text>
         <Text size="small">
-          Jira settings → Work items → Workflows → edit the workflow → select the transition → Add rule → Validate
-          details → Precedent decision guardrail → Update workflow.
+          Project settings → Workflows → Edit workflow → select the transition (for example "Any status → In Progress")
+          → Rules: Validate details (+) → Precedent decision guardrail → Select → Add → Update workflow.
         </Text>
       </Step>
 
@@ -258,6 +262,7 @@ const App = () => {
           ? `Saved ${decision.id}.`
           : `Recorded ${decision.id}. New work items are checked against it.`;
     setFlash({ appearance: 'success', text });
+    setTab(0);
     void loadDecisions();
     void loadSetup();
   };
@@ -271,12 +276,9 @@ const App = () => {
   return (
     <Stack space="space.200">
       <Inline spread="space-between" alignBlock="center">
-        <Stack space="space.050">
-          <Heading size="large">Precedent</Heading>
-          <Text color="color.text.subtle">
-            Your team's decisions, checked against every work item and every AI coding agent.
-          </Text>
-        </Stack>
+        <Text color="color.text.subtle">
+          Your team's decisions, checked against every work item and every AI coding agent.
+        </Text>
         <Button appearance="primary" onClick={() => setForm({ kind: 'new' })}>
           Record a decision
         </Button>

@@ -74,7 +74,7 @@ export function parseConflicts(raw: unknown): Conflict[] {
 }
 
 export type DeepInputResult =
-  | { ok: true; status: 'clear' | 'conflict'; conflicts: Conflict[] }
+  | { ok: true; status: 'clear' | 'conflict'; conflicts: Conflict[]; summary: string | null }
   | { ok: false; error: string };
 
 /**
@@ -82,7 +82,7 @@ export type DeepInputResult =
  * Active in the register are dropped, so a hallucinated id can never block a transition.
  */
 export function parseDeepInput(
-  input: { status: unknown; conflicts?: unknown },
+  input: { status: unknown; conflicts?: unknown; summary?: unknown },
   activeIds: ReadonlySet<string>,
 ): DeepInputResult {
   const status = typeof input.status === 'string' ? input.status.trim().toLowerCase() : '';
@@ -97,16 +97,25 @@ export function parseDeepInput(
       error: 'a conflict verdict needs at least one Active decision, e.g. [{"decisionId":"DEC-7","reason":"..."}]',
     };
   }
-  return { ok: true, status, conflicts };
+  return { ok: true, status, conflicts, summary: cleanSummary(input.summary) };
 }
 
-type VerdictCore = Omit<Verdict, 'open' | 'decisionIdsText'>;
+const MAX_SUMMARY = 300;
+
+function cleanSummary(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.replace(/\s+/g, ' ').trim().slice(0, MAX_SUMMARY);
+  return text.length > 0 ? text : null;
+}
+
+type VerdictCore = Omit<Verdict, 'open' | 'decisionIdsText' | 'summary'> & { summary?: string | null };
 
 /** Adds the derived fields that JQL and the workflow validator read. */
 export function finalizeVerdict(core: VerdictCore): Verdict {
   const unresolved = (core.status === 'likely' || core.status === 'conflict') && !core.acknowledged;
   return {
     ...core,
+    summary: core.summary ?? null,
     open: unresolved ? 'yes' : 'no',
     decisionIdsText: core.conflicts.map((c) => c.decisionId.replace('-', '')).join(' '),
   };
@@ -159,6 +168,7 @@ export function coerceVerdict(raw: unknown): Verdict | null {
     acknowledgedBy: typeof v.acknowledgedBy === 'string' ? v.acknowledgedBy : null,
     acknowledgedAt: typeof v.acknowledgedAt === 'string' ? v.acknowledgedAt : null,
     acknowledgedReason: typeof v.acknowledgedReason === 'string' ? v.acknowledgedReason : null,
+    summary: cleanSummary(v.summary),
   });
 }
 
@@ -208,7 +218,14 @@ export function nextInstantVerdict(
 /** The verdict saved by the Rovo agent after a Deep check. */
 export function nextDeepVerdict(
   prev: Verdict | null,
-  input: { status: 'clear' | 'conflict'; conflicts: Conflict[]; textHash: string; now: Date; by: string | null },
+  input: {
+    status: 'clear' | 'conflict';
+    conflicts: Conflict[];
+    textHash: string;
+    now: Date;
+    by: string | null;
+    summary: string | null;
+  },
 ): Verdict {
   const conflicts = input.status === 'conflict' ? input.conflicts : [];
   return finalizeVerdict({
@@ -221,8 +238,19 @@ export function nextDeepVerdict(
     conflicts,
     related: prev?.related ?? [],
     dismissed: (prev?.dismissed ?? []).filter((id) => !conflicts.some((c) => c.decisionId === id)),
+    summary: input.summary,
     ...carryAcknowledgement(prev, conflicts),
   });
+}
+
+/**
+ * Decisions the instant check had flagged that a Deep check then cleared.
+ * They count as false alarms in decision health, a hint to sharpen watch terms.
+ */
+export function clearedByDeep(prev: Verdict | null, next: Verdict): string[] {
+  if (!prev || prev.status === 'clear' || next.source !== 'deep') return [];
+  const still = new Set(next.conflicts.map((c) => c.decisionId));
+  return prev.conflicts.map((c) => c.decisionId).filter((id) => !still.has(id));
 }
 
 /** A person accepts the conflict as a deliberate exception. */
@@ -259,4 +287,17 @@ export function sameVerdict(a: Verdict | null, b: Verdict | null): boolean {
     ids(a.related) === ids(b.related) &&
     a.dismissed.join(',') === b.dismissed.join(',')
   );
+}
+
+/** How long the panel waits for the agent after someone starts a Deep check. */
+export const DEEP_WAIT_MS = 3 * 60 * 1000;
+
+/**
+ * True while a Deep check that someone started recently has not saved its verdict yet.
+ * The panel uses it to keep waiting after Jira reloads the panel (opening Rovo can do that).
+ */
+export function shouldWaitForDeep(verdict: Verdict, requestedAt: string | null, now: Date): boolean {
+  const requested = requestedAt ? Date.parse(requestedAt) : Number.NaN;
+  if (Number.isNaN(requested) || now.getTime() - requested > DEEP_WAIT_MS) return false;
+  return verdict.source !== 'deep' || Date.parse(verdict.checkedAt) < requested;
 }

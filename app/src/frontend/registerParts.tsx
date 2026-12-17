@@ -179,8 +179,8 @@ export const DecisionForm = (props: {
               )}
               {field('tags', 'Tags', <Textfield {...register('tags')} placeholder="database, storage" />, 'Topics, for related-decision matching.')}
               <Inline space="space.200" shouldWrap>
-                {field('decidedOn', 'Decided on', <DatePicker {...register('decidedOn')} />)}
-                {field('reviewBy', 'Review by', <DatePicker {...register('reviewBy')} />)}
+                {field('decidedOn', 'Decided on', <DatePicker {...register('decidedOn')} placeholder="Optional" />)}
+                {field('reviewBy', 'Review by', <DatePicker {...register('reviewBy')} placeholder="Optional" />)}
               </Inline>
               {field('sourceUrls', 'Source link', <Textfield {...register('sourceUrls')} placeholder="https://..." />, 'Where the decision was made: a page, ADR or work item.')}
               {error ? (
@@ -210,11 +210,12 @@ export const DecisionForm = (props: {
 
 const Health = ({ decision }: { decision: Decision }) => {
   const { flagged, acknowledged, dismissed } = decision.stats;
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const revisit = decision.status === 'Active' && (acknowledged >= 2 || flagged >= 4);
   const reviewDue = decision.status === 'Active' && !!decision.reviewBy && decision.reviewBy <= new Date().toISOString().slice(0, 10);
   return (
     <Stack space="space.050">
-      <Text size="small">{`${flagged} flagged · ${acknowledged} exceptions · ${dismissed} false alarms`}</Text>
+      <Text size="small">{`${count(flagged, 'flag')} · ${count(acknowledged, 'exception')} · ${count(dismissed, 'false alarm')}`}</Text>
       <Inline space="space.050">
         {revisit ? <Lozenge appearance="moved">Revisit?</Lozenge> : null}
         {reviewDue ? <Lozenge appearance="new">Review due</Lozenge> : null}
