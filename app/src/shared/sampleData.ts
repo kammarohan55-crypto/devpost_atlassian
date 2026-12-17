@@ -69,7 +69,7 @@ export const SAMPLE_DECISIONS: SampleDecision[] = [
     watchTerms: ['rabbitmq', 'rabbit mq', 'amqp', 'sqs', 'activemq'],
     tags: ['events', 'messaging', 'kafka', 'async'],
     decidedOn: '2024-09-10',
-    reviewBy: null,
+    reviewBy: '2026-12-01',
     sourceUrls: [],
     supersedesId: null,
     supersededById: null,

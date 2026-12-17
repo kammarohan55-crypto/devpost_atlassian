@@ -16,16 +16,19 @@ import {
   createDecision,
   dismissForIssue,
   loadSampleData,
+  proposeRevision,
+  recheckCiting,
   removeSampleData,
   updateDecision,
   type StatusAction,
 } from './service';
 
-type Ctx = { accountId?: string; extension?: { issue?: { key?: string } } };
+type Ctx = { accountId?: string; siteUrl?: string; extension?: { issue?: { key?: string } } };
 
 const resolver = new Resolver();
 const accountOf = (context: unknown) => (context as Ctx)?.accountId ?? null;
 const issueKeyOf = (context: unknown) => (context as Ctx)?.extension?.issue?.key ?? null;
+const siteUrlOf = (context: unknown) => (context as Ctx)?.siteUrl ?? null;
 const NOT_ON_ISSUE = { ok: false, error: 'Open Precedent from a work item.' };
 const ADMIN_ONLY = { ok: false, error: 'Only Jira admins can change sample data.' };
 
@@ -35,6 +38,7 @@ const panelView = (d: Decision) => ({
   statement: d.statement,
   rationale: d.rationale,
   rejectedAlternatives: d.rejectedAlternatives,
+  watchTerms: d.watchTerms,
   status: d.status,
   ownerAccountId: d.ownerAccountId,
   decidedOn: d.decidedOn,
@@ -84,20 +88,41 @@ resolver.define('dismiss', async ({ payload, context }) => {
   return issueKey ? dismissForIssue(issueKey, payload?.decisionId, accountOf(context)) : NOT_ON_ISSUE;
 });
 
+resolver.define('proposeChange', async ({ payload, context }) => {
+  const result = await proposeRevision(
+    payload?.decisionId,
+    {
+      statement: payload?.statement,
+      rationale: payload?.rationale,
+      rejectedAlternatives: payload?.rejectedAlternatives,
+      watchTerms: payload?.watchTerms,
+    },
+    { accountId: accountOf(context), issueKey: issueKeyOf(context), siteUrl: siteUrlOf(context) },
+  );
+  return result.ok ? { ok: true, id: result.decision.id, supersedesId: result.decision.supersedesId } : result;
+});
+
 resolver.define('listDecisions', async () => ({ ok: true, decisions: await listDecisions() }));
 
 resolver.define('saveDecision', async ({ payload, context }) => {
   const fields = (payload?.fields ?? {}) as Record<string, unknown>;
   const id = normaliseDecisionId(payload?.id);
   if (id) return updateDecision(id, fields, accountOf(context));
-  return createDecision(fields, { accountId: accountOf(context), origin: 'human', status: 'Active' });
+  const created = await createDecision(fields, { accountId: accountOf(context), origin: 'human', status: 'Active' });
+  if (!created.ok || !created.decision.supersedesId) return created;
+  const retired = [created.decision.supersedesId];
+  return { ...created, recheck: { ...(await recheckCiting(retired)), decisionIds: retired } };
 });
 
 resolver.define('changeStatus', async ({ payload, context }) => {
   const id = normaliseDecisionId(payload?.id);
   const action = payload?.action === 'approve' || payload?.action === 'revoke' ? (payload.action as StatusAction) : null;
   if (!id || !action) return { ok: false, error: 'Pick a decision and an action.' };
-  return changeDecisionStatus(id, action, accountOf(context));
+  const result = await changeDecisionStatus(id, action, accountOf(context));
+  if (!result.ok) return result;
+  // A decision that left Active no longer guards work: recheck the conflicts it caused.
+  const retired = action === 'approve' ? (result.decision.supersedesId ? [result.decision.supersedesId] : []) : [id];
+  return retired.length > 0 ? { ...result, recheck: { ...(await recheckCiting(retired)), decisionIds: retired } } : result;
 });
 
 resolver.define('getSetup', async () => {

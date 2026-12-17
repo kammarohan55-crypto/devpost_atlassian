@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   acknowledgeVerdict,
+  citesAny,
   clearedByDeep,
   coerceVerdict,
   dismissInVerdict,
@@ -183,5 +184,19 @@ describe('shouldWaitForDeep', () => {
     expect(shouldWaitForDeep(instant(), requested, at('2026-12-17T10:03:01Z'))).toBe(false);
     expect(shouldWaitForDeep(instant(), null, at('2026-12-17T10:01:00Z'))).toBe(false);
     expect(shouldWaitForDeep(instant(), 'junk', at('2026-12-17T10:01:00Z'))).toBe(false);
+  });
+});
+
+describe('citesAny', () => {
+  it('matches open verdicts that cite a retired decision', () => {
+    const v = instant();
+    expect(citesAny(v, new Set(['DEC-7']))).toBe(true);
+    expect(citesAny(v, new Set(['DEC-3']))).toBe(false);
+    expect(citesAny(null, new Set(['DEC-7']))).toBe(false);
+  });
+
+  it('skips verdicts that are already resolved', () => {
+    const acked = acknowledgeVerdict(instant(), { by: 'acc-1', reason: 'Two-week spike', now });
+    expect(citesAny(acked, new Set(['DEC-7']))).toBe(false);
   });
 });

@@ -13,7 +13,8 @@ export type DecisionEventType =
   | 'revoked'
   | 'flagged'
   | 'acknowledged'
-  | 'dismissed';
+  | 'dismissed'
+  | 'change-proposed';
 
 export interface DecisionEvent {
   at: string; // ISO timestamp

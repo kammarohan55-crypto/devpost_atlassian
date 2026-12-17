@@ -1,6 +1,6 @@
 // Issue context panel (UI Kit). Shows, with zero clicks, whether this work item
-// contradicts a team decision, and lets people resolve it:
-// Deep check with Rovo, accept as an exception, or mark "not a conflict".
+// contradicts a team decision, and lets people resolve it: Deep check with Rovo,
+// accept as an exception, mark "not a conflict", or propose a change to the decision.
 // Without Rovo on the site, everything except the Deep check still works.
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -21,6 +21,7 @@ import ForgeReconciler, {
   Stack,
   Text,
   TextArea,
+  Textfield,
   User,
   xcss,
 } from '@forge/react';
@@ -34,6 +35,7 @@ interface PanelDecision {
   statement: string;
   rationale: string;
   rejectedAlternatives: string[];
+  watchTerms: string[];
   status: string;
   ownerAccountId: string | null;
   decidedOn: string | null;
@@ -52,6 +54,14 @@ type StatusResponse =
   | { ok: false; error: string };
 
 type Result = { ok: true } | { ok: false; error: string };
+type ProposeResult = { ok: true; id: string; supersedesId: string } | { ok: false; error: string };
+
+interface ProposalDraft {
+  statement: string;
+  rejected: string;
+  watch: string;
+  why: string;
+}
 
 const cardStyle = xcss({
   borderColor: 'color.border',
@@ -94,6 +104,7 @@ const ConflictCard = (props: {
   canDismiss: boolean;
   busy: boolean;
   onDismiss: (id: string) => void;
+  onPropose: (decision: PanelDecision) => void;
 }) => {
   const { conflict, decision } = props;
   return (
@@ -121,6 +132,11 @@ const ConflictCard = (props: {
               Not a conflict
             </Button>
           ) : null}
+          {decision && decision.status === 'Active' ? (
+            <Button appearance="subtle" isDisabled={props.busy} onClick={() => props.onPropose(decision)}>
+              Propose a change
+            </Button>
+          ) : null}
         </Inline>
       </Stack>
     </Box>
@@ -136,6 +152,10 @@ const App = () => {
   const [message, setMessage] = useState<string | null>(null);
   // checkedAt of the verdict when a Deep check started; the panel refreshes when it changes.
   const [waitingSince, setWaitingSince] = useState<string | null>(null);
+  const [proposal, setProposal] = useState<PanelDecision | null>(null);
+  const [draft, setDraft] = useState<ProposalDraft>({ statement: '', rejected: '', watch: '', why: '' });
+  const [proposalError, setProposalError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setState(null);
@@ -205,6 +225,45 @@ const App = () => {
 
   const openRegister = () => void router.navigate({ target: 'module', moduleKey: REGISTER_MODULE_KEY });
 
+  const openProposal = (decision: PanelDecision) => {
+    setProposal(decision);
+    setProposalError(null);
+    setDraft({
+      statement: decision.statement,
+      rejected: decision.rejectedAlternatives.join(', '),
+      watch: decision.watchTerms.join(', '),
+      why: '',
+    });
+  };
+
+  const submitProposal = async () => {
+    if (!proposal) return;
+    setBusy(true);
+    setProposalError(null);
+    try {
+      const result = (await invoke('proposeChange', {
+        decisionId: proposal.id,
+        statement: draft.statement,
+        rejectedAlternatives: draft.rejected,
+        watchTerms: draft.watch,
+        rationale: draft.why,
+      })) as ProposeResult;
+      if (!result.ok) {
+        setProposalError(result.error);
+        return;
+      }
+      setProposal(null);
+      setNotice(
+        `${result.id} proposes a change to ${result.supersedesId}. It waits in Precedent's review inbox. ` +
+          `Once a reviewer approves it, it replaces ${result.supersedesId} and the work items flagged against it are rechecked.`,
+      );
+    } catch {
+      setProposalError('Could not send the proposal. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!state) return <Spinner label="Checking decisions" />;
   if (!state.ok) {
     return (
@@ -267,6 +326,7 @@ const App = () => {
               canDismiss={open}
               busy={busy}
               onDismiss={dismiss}
+              onPropose={openProposal}
             />
           ))}
         </Stack>
@@ -281,6 +341,17 @@ const App = () => {
               <Text size="small" color="color.text.subtle">
                 {when(verdict.acknowledgedAt)}
               </Text>
+            </Inline>
+          </Stack>
+        </SectionMessage>
+      ) : null}
+
+      {notice ? (
+        <SectionMessage appearance="success" title="Change proposed">
+          <Stack space="space.100">
+            <Text>{notice}</Text>
+            <Inline>
+              <Button onClick={openRegister}>Open the review inbox</Button>
             </Inline>
           </Stack>
         </SectionMessage>
@@ -366,6 +437,73 @@ const App = () => {
               </Button>
               <Button appearance="primary" isDisabled={busy || reason.trim().length < 3} onClick={() => void acknowledge()}>
                 Accept exception
+              </Button>
+            </ModalFooter>
+          </Modal>
+        ) : null}
+      </ModalTransition>
+
+      <ModalTransition>
+        {proposal ? (
+          <Modal onClose={() => setProposal(null)}>
+            <ModalHeader>
+              <ModalTitle>{`Propose a change to ${proposal.id}`}</ModalTitle>
+            </ModalHeader>
+            <ModalBody>
+              <Stack space="space.150">
+                <Text>
+                  {`If ${issueKey} shows that "${proposal.title}" should change, propose a revision. ` +
+                    `A reviewer approves it in Precedent's review inbox, and then it replaces ${proposal.id}.`}
+                </Text>
+                <Stack space="space.050">
+                  <Label labelFor="precedent-revision-statement">What the decision should say</Label>
+                  <TextArea
+                    id="precedent-revision-statement"
+                    value={draft.statement}
+                    onChange={(event) => setDraft({ ...draft, statement: String(event.target.value ?? '') })}
+                  />
+                </Stack>
+                <Stack space="space.050">
+                  <Label labelFor="precedent-revision-rejected">Rejected alternatives</Label>
+                  <Textfield
+                    id="precedent-revision-rejected"
+                    value={draft.rejected}
+                    onChange={(event) => setDraft({ ...draft, rejected: String(event.target.value ?? '') })}
+                  />
+                  <Text size="small" color="color.text.subtle">
+                    Comma-separated. A work item that names one is flagged as a likely conflict.
+                  </Text>
+                </Stack>
+                <Stack space="space.050">
+                  <Label labelFor="precedent-revision-watch">Watch terms</Label>
+                  <Textfield
+                    id="precedent-revision-watch"
+                    value={draft.watch}
+                    onChange={(event) => setDraft({ ...draft, watch: String(event.target.value ?? '') })}
+                  />
+                </Stack>
+                <Stack space="space.050">
+                  <Label labelFor="precedent-revision-why">Why should it change?</Label>
+                  <TextArea
+                    id="precedent-revision-why"
+                    value={draft.why}
+                    placeholder="For example: session data expires within a day, so the transaction argument does not apply to it."
+                    onChange={(event) => setDraft({ ...draft, why: String(event.target.value ?? '') })}
+                  />
+                </Stack>
+                {proposalError ? <Text color="color.text.danger">{proposalError}</Text> : null}
+              </Stack>
+            </ModalBody>
+            <ModalFooter>
+              <Button appearance="subtle" onClick={() => setProposal(null)}>
+                Cancel
+              </Button>
+              <Button
+                appearance="primary"
+                isDisabled={busy || draft.why.trim().length < 10 || draft.statement.trim().length < 3}
+                onClick={() => void submitProposal()}
+              >
+                Send for review
               </Button>
             </ModalFooter>
           </Modal>

@@ -7,6 +7,7 @@ import { instantCheck, likelyReason } from '../shared/matcher';
 import { hashText } from '../shared/text';
 import {
   acknowledgeVerdict,
+  citesAny,
   clearedByDeep,
   dismissInVerdict,
   nextDeepVerdict,
@@ -17,6 +18,7 @@ import {
 } from '../shared/verdict';
 import { newDecision, sampleToDecision, withEvent } from '../shared/decisionFactory';
 import { normalizeDraft } from '../shared/decisionInput';
+import { revisionDraft, type RevisionInput } from '../shared/revision';
 import { SAMPLE_DECISIONS } from '../shared/sampleData';
 import {
   clearDeepRequest,
@@ -27,7 +29,7 @@ import {
   listDecisions,
   saveDecision,
 } from './store';
-import { readIssue, readVerdict, writeVerdict, type Actor, type IssueText } from './jira';
+import { readIssue, readVerdict, searchOpenConflicts, writeVerdict, type Actor, type IssueText } from './jira';
 
 export type Failure = { ok: false; error: string };
 const fail = (error: string): Failure => ({ ok: false, error });
@@ -259,6 +261,81 @@ export async function changeDecisionStatus(
   const revoked = withEvent({ ...current, status: 'Revoked', updatedAt: at }, { at, type: 'revoked', by: accountId });
   await saveDecision(revoked);
   return { ok: true, decision: revoked };
+}
+
+/**
+ * A person proposes a change to an Active decision, usually from a work item that
+ * conflicts with it. The revision waits in the review inbox as Proposed; approving it
+ * supersedes the old decision.
+ */
+export async function proposeRevision(
+  decisionId: unknown,
+  input: RevisionInput,
+  options: { accountId: string | null; issueKey: string | null; siteUrl: string | null },
+): Promise<{ ok: true; decision: Decision } | Failure> {
+  const id = normaliseDecisionId(decisionId);
+  if (!id) return fail('Pick the decision to change.');
+  const current = await getDecision(id);
+  if (!current) return fail(`${id} is not in the register.`);
+  const site = options.siteUrl && /^https:\/\/[^\s/]+\/?$/.test(options.siteUrl) ? options.siteUrl.replace(/\/$/, '') : null;
+  const sourceUrl = site && options.issueKey ? `${site}/browse/${options.issueKey}` : null;
+  const draft = revisionDraft(current, input, sourceUrl);
+  if (!draft.ok) return draft;
+  const created = await createDecision(draft.raw, { accountId: options.accountId, origin: 'human', status: 'Proposed' });
+  if (!created.ok) return created;
+  const latest = await getDecision(id);
+  if (latest) {
+    await saveDecision(
+      withEvent(latest, {
+        at: new Date().toISOString(),
+        type: 'change-proposed',
+        by: options.accountId,
+        issueKey: options.issueKey ?? undefined,
+        note: `${created.decision.id} proposes a change`,
+      }),
+    );
+  }
+  return created;
+}
+
+export interface RecheckSummary {
+  rechecked: number;
+  cleared: number;
+  failed: number;
+}
+
+const RECHECK_LIMIT = 20;
+const RECHECK_BATCH = 4;
+
+/**
+ * After decisions leave Active (superseded or revoked), re-runs the instant check on
+ * the open conflicts that cite them, so the guardrail and the open-conflicts list
+ * update without anyone opening each work item. Runs with the user's permissions.
+ */
+export async function recheckCiting(decisionIds: string[]): Promise<RecheckSummary> {
+  const summary: RecheckSummary = { rechecked: 0, cleared: 0, failed: 0 };
+  if (decisionIds.length === 0) return summary;
+  const found = await searchOpenConflicts();
+  if (!found.ok) {
+    console.warn('recheckCiting: search failed', found.error);
+    return summary;
+  }
+  const wanted = new Set(decisionIds);
+  const keys = found.value.filter((row) => citesAny(row.verdict, wanted)).map((row) => row.key).slice(0, RECHECK_LIMIT);
+  for (let i = 0; i < keys.length; i += RECHECK_BATCH) {
+    const results = await Promise.all(
+      keys.slice(i, i + RECHECK_BATCH).map((key) => checkIssue(key, 'user').catch(() => null)),
+    );
+    for (const result of results) {
+      if (!result || !result.ok) {
+        summary.failed += 1;
+        continue;
+      }
+      summary.rechecked += 1;
+      if (result.check.verdict.open !== 'yes') summary.cleared += 1;
+    }
+  }
+  return summary;
 }
 
 export async function loadSampleData(accountId: string | null): Promise<{ ok: true; count: number } | Failure> {

@@ -36,6 +36,7 @@ import {
 import { invoke } from '@forge/bridge';
 import type { Decision, DecisionStatus, Verdict } from '../shared/types';
 import { decisionNumber } from '../shared/text';
+import { healthSignals, needingAttention } from '../shared/health';
 
 export const cardStyle = xcss({
   borderColor: 'color.border',
@@ -76,7 +77,27 @@ interface FormValues {
   sourceUrls: string;
 }
 
-type SaveResult = { ok: true; decision: Decision } | { ok: false; error: string };
+export interface RecheckSummary {
+  rechecked: number;
+  cleared: number;
+  failed: number;
+  /** The decisions that left Active, whose conflicts were rechecked. */
+  decisionIds?: string[];
+}
+
+type SaveResult = { ok: true; decision: Decision; recheck?: RecheckSummary } | { ok: false; error: string };
+
+/** One sentence about the work items rechecked after a decision left Active. */
+export function recheckText(recheck: RecheckSummary | null | undefined): string {
+  if (!recheck || recheck.rechecked + recheck.failed === 0) return '';
+  const items = `${recheck.rechecked} work item${recheck.rechecked === 1 ? '' : 's'}`;
+  const against = recheck.decisionIds && recheck.decisionIds.length > 0 ? recheck.decisionIds.join(', ') : 'it';
+  const cleared = `${recheck.cleared} no longer conflict${recheck.cleared === 1 ? 's' : ''}`;
+  const failed = recheck.failed > 0 ? ` ${recheck.failed} could not be read.` : '';
+  return ` Rechecked ${items} flagged against ${against}: ${cleared}.${failed}`;
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
 
 function defaultsFor(mode: FormMode): FormValues {
   const blank: FormValues = {
@@ -112,7 +133,7 @@ function defaultsFor(mode: FormMode): FormValues {
 export const DecisionForm = (props: {
   mode: FormMode;
   onClose: () => void;
-  onSaved: (decision: Decision, kind: FormMode['kind']) => void;
+  onSaved: (decision: Decision, kind: FormMode['kind'], recheck?: RecheckSummary) => void;
 }) => {
   const { mode } = props;
   const { register, handleSubmit, getFieldId, formState } = useForm<FormValues>({ defaultValues: defaultsFor(mode) });
@@ -123,7 +144,7 @@ export const DecisionForm = (props: {
     const fields = { ...values, supersedesId: mode.kind === 'supersede' ? mode.decision.id : undefined };
     const id = mode.kind === 'edit' ? mode.decision.id : undefined;
     const result = (await invoke('saveDecision', { id, fields })) as SaveResult;
-    if (result.ok) props.onSaved(result.decision, mode.kind);
+    if (result.ok) props.onSaved(result.decision, mode.kind, result.recheck);
     else setError(result.error);
   };
 
@@ -211,16 +232,39 @@ export const DecisionForm = (props: {
 const Health = ({ decision }: { decision: Decision }) => {
   const { flagged, acknowledged, dismissed } = decision.stats;
   const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-  const revisit = decision.status === 'Active' && (acknowledged >= 2 || flagged >= 4);
-  const reviewDue = decision.status === 'Active' && !!decision.reviewBy && decision.reviewBy <= new Date().toISOString().slice(0, 10);
+  const kinds = new Set(healthSignals(decision, today()).map((signal) => signal.kind));
   return (
     <Stack space="space.050">
       <Text size="small">{`${count(flagged, 'flag')} · ${count(acknowledged, 'exception')} · ${count(dismissed, 'false alarm')}`}</Text>
-      <Inline space="space.050">
-        {revisit ? <Lozenge appearance="moved">Revisit?</Lozenge> : null}
-        {reviewDue ? <Lozenge appearance="new">Review due</Lozenge> : null}
+      <Inline space="space.050" shouldWrap>
+        {kinds.has('exceptions') || kinds.has('friction') ? <Lozenge appearance="moved">Revisit?</Lozenge> : null}
+        {kinds.has('review-due') ? <Lozenge appearance="new">Review due</Lozenge> : null}
+        {kinds.has('false-alarms') ? <Lozenge appearance="default">Tune watch terms</Lozenge> : null}
       </Inline>
     </Stack>
+  );
+};
+
+/** Decisions whose conflicts say they may need to change: the feedback loop on decisions. */
+export const AttentionPanel = (props: { decisions: Decision[]; busy: boolean; onRevise: (d: Decision) => void }) => {
+  const entries = needingAttention(props.decisions, today()).slice(0, 3);
+  if (entries.length === 0) return null;
+  return (
+    <SectionMessage appearance="warning" title={`${entries.length === 1 ? '1 decision needs' : `${entries.length} decisions need`} attention`}>
+      <Stack space="space.100">
+        {entries.map(({ decision, signals }) => (
+          <Inline key={decision.id} space="space.100" alignBlock="center" spread="space-between" shouldWrap>
+            <Stack space="space.025">
+              <Text weight="medium">{`${decision.id} · ${decision.title}`}</Text>
+              <Text size="small">{signals.map((signal) => signal.text).join(' ')}</Text>
+            </Stack>
+            <Button appearance="subtle" isDisabled={props.busy} onClick={() => props.onRevise(decision)}>
+              Revise
+            </Button>
+          </Inline>
+        ))}
+      </Stack>
+    </SectionMessage>
   );
 };
 
@@ -292,8 +336,40 @@ export const DecisionTable = (props: {
 // Review inbox
 // ---------------------------------------------------------------------------
 
+const listOf = (items: string[]) => (items.length > 0 ? items.join(', ') : 'none');
+
+/** "https://x.atlassian.net/browse/PLAT-7" reads as "PLAT-7"; other links as their host and path. */
+const linkLabel = (url: string) => {
+  const key = /\/browse\/([A-Z][A-Z0-9_]*-\d+)/.exec(url);
+  if (key) return key[1];
+  return url.replace(/^https?:\/\//, '').slice(0, 60);
+};
+
+/** What a proposed revision changes compared with the decision it replaces. */
+const RevisionDiff = ({ next, prev }: { next: Decision; prev: Decision }) => {
+  const lines: string[] = [];
+  if (next.statement !== prev.statement) lines.push(`Was: ${prev.statement}`);
+  if (listOf(next.rejectedAlternatives) !== listOf(prev.rejectedAlternatives)) {
+    lines.push(`Rejects: ${listOf(prev.rejectedAlternatives)} → ${listOf(next.rejectedAlternatives)}`);
+  }
+  if (listOf(next.watchTerms) !== listOf(prev.watchTerms)) {
+    lines.push(`Watch terms: ${listOf(prev.watchTerms)} → ${listOf(next.watchTerms)}`);
+  }
+  return (
+    <Stack space="space.025">
+      <Text size="small" weight="medium">{`Changes ${prev.id} · ${prev.title}`}</Text>
+      {lines.map((line) => (
+        <Text key={line} size="small" color="color.text.subtle">
+          {line}
+        </Text>
+      ))}
+    </Stack>
+  );
+};
+
 export const InboxList = (props: {
   decisions: Decision[];
+  all: Decision[];
   busy: boolean;
   onApprove: (d: Decision) => void;
   onReject: (d: Decision) => void;
@@ -321,6 +397,10 @@ export const InboxList = (props: {
             {d.rejectedAlternatives.length > 0 ? <Text size="small">{`Rejects: ${d.rejectedAlternatives.join(', ')}`}</Text> : null}
             {d.watchTerms.length > 0 ? <Text size="small">{`Watch terms: ${d.watchTerms.join(', ')}`}</Text> : null}
             {d.supersedesId ? <Text size="small">{`Replaces ${d.supersedesId} when approved.`}</Text> : null}
+            {(() => {
+              const prev = d.supersedesId ? props.all.find((x) => x.id === d.supersedesId) : undefined;
+              return prev ? <RevisionDiff next={d} prev={prev} /> : null;
+            })()}
             <Inline space="space.050" alignBlock="center">
               <Text size="small" color="color.text.subtle">
                 Requested by
@@ -330,7 +410,19 @@ export const InboxList = (props: {
                 {day(d.createdAt)}
               </Text>
             </Inline>
-            <ButtonGroup>
+            {d.sourceUrls.length > 0 ? (
+              <Inline space="space.075" alignBlock="center" shouldWrap>
+                <Text size="small" color="color.text.subtle">
+                  Source
+                </Text>
+                {d.sourceUrls.map((url) => (
+                  <Link key={url} href={url} openNewTab>
+                    {linkLabel(url)}
+                  </Link>
+                ))}
+              </Inline>
+            ) : null}
+            <Inline space="space.100">
               <Button appearance="primary" isDisabled={props.busy} onClick={() => props.onApprove(d)}>
                 Approve
               </Button>
@@ -340,7 +432,7 @@ export const InboxList = (props: {
               <Button appearance="subtle" isDisabled={props.busy} onClick={() => props.onReject(d)}>
                 Reject
               </Button>
-            </ButtonGroup>
+            </Inline>
           </Stack>
         </Box>
       ))}

@@ -26,7 +26,17 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke, rovo } from '@forge/bridge';
 import { REPO_URL, type Decision } from '../shared/types';
-import { cardStyle, ConflictsPanel, DecisionForm, DecisionTable, InboxList, type FormMode } from './registerParts';
+import {
+  AttentionPanel,
+  cardStyle,
+  ConflictsPanel,
+  DecisionForm,
+  DecisionTable,
+  InboxList,
+  recheckText,
+  type FormMode,
+  type RecheckSummary,
+} from './registerParts';
 
 interface Setup {
   ok: true;
@@ -234,7 +244,8 @@ const App = () => {
     setFlash(null);
     try {
       const result = (await call()) as Result;
-      setFlash(result.ok ? { appearance: 'success', text: success } : { appearance: 'error', text: result.error });
+      const recheck = result.ok ? (result.recheck as RecheckSummary | undefined) : undefined;
+      setFlash(result.ok ? { appearance: 'success', text: success + recheckText(recheck) } : { appearance: 'error', text: result.error });
       await Promise.all([loadDecisions(), loadSetup()]);
     } catch {
       setFlash({ appearance: 'error', text: 'Something went wrong. Try again.' });
@@ -253,11 +264,11 @@ const App = () => {
     void act(() => invoke('loadSampleData'), 'Loaded the Acme Payments sample register. Next: create the sample work items.');
   const removeSample = () => void act(() => invoke('removeSampleData'), 'Removed the sample decisions.');
 
-  const onSaved = (decision: Decision, kind: FormMode['kind']) => {
+  const onSaved = (decision: Decision, kind: FormMode['kind'], recheck?: RecheckSummary) => {
     setForm(null);
     const text =
       kind === 'supersede'
-        ? `${decision.id} now replaces ${decision.supersedesId}.`
+        ? `${decision.id} now replaces ${decision.supersedesId}.${recheckText(recheck)}`
         : kind === 'edit'
           ? `Saved ${decision.id}.`
           : `Recorded ${decision.id}. New work items are checked against it.`;
@@ -314,6 +325,7 @@ const App = () => {
               />
             ) : (
               <Stack space="space.150">
+                <AttentionPanel decisions={active} busy={busy} onRevise={(d) => setForm({ kind: 'supersede', decision: d })} />
                 <ButtonGroup>
                   <Button isSelected={filter === 'active'} onClick={() => setFilter('active')}>
                     {`Active (${active.length})`}
@@ -341,6 +353,7 @@ const App = () => {
           <Box xcss={panelStyle}>
             <InboxList
               decisions={proposed}
+              all={all}
               busy={busy}
               onApprove={approve}
               onReject={reject}
