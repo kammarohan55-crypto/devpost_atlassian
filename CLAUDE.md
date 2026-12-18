@@ -67,9 +67,10 @@ dismissed), `history` (last 25 events).
 **Verdict:** issue property `precedent-verdict`, version 2: `{ status: "clear" | "likely" | "conflict",
 source: "instant" | "deep", checkedAt, checkedBy, textHash, conflicts: [{ decisionId, title, reason, matchedTerm }],
 related, dismissed, acknowledged, acknowledgedIds, acknowledgedBy, acknowledgedAt, acknowledgedReason,
-open: "yes" | "no", decisionIdsText }`. A Deep check verdict is kept while the text hash is unchanged,
-every cited decision is still Active, and no Active decision updated after the check would newly flag the
-work item (`deepVerdictStale`).
+open: "yes" | "no", decisionIdsText, summary, judged }`. A Deep check verdict is kept while the text hash is
+unchanged, every cited decision is still Active, and no Active decision that is new or changed what it rules out
+after the check would newly flag the work item (`deepVerdictStale`; `judged` holds a fingerprint of the statement,
+rejected alternatives and watch terms of each decision Rovo judged).
 
 **Conflict check:**
 

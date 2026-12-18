@@ -1,10 +1,18 @@
+import { hashText } from './text';
 import type { Conflict, Decision, RelatedDecision, Verdict, VerdictSource, VerdictStatus } from './types';
 
 const ISSUE_KEY_RE = /^[A-Z][A-Z0-9_]*-[1-9]\d*$/;
 const DECISION_ID_RE = /^DEC-\d+$/;
 const PLAIN_CONFLICT_RE = /^\s*(DEC-\d+)\s*[:\-–]\s*(.+)$/i;
+const FINGERPRINT_RE = /^[0-9a-f]{8}$/;
 const MAX_REASON = 500;
 const MAX_CONFLICTS = 20;
+const MAX_JUDGED = 40;
+
+/** What a decision rules out, as a short hash: its statement, rejected alternatives and watch terms. */
+export function decisionFingerprint(d: Decision): string {
+  return hashText(JSON.stringify([d.statement, d.rejectedAlternatives, d.watchTerms]));
+}
 
 function normaliseKey(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -141,6 +149,16 @@ function conflictList(value: unknown): Conflict[] {
     .filter((c): c is Conflict => c !== null);
 }
 
+function judgedMap(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const judged: Record<string, string> = {};
+  for (const [key, print] of Object.entries(value as Record<string, unknown>).slice(0, MAX_JUDGED)) {
+    const id = normaliseDecisionId(key);
+    if (id && typeof print === 'string' && FINGERPRINT_RE.test(print)) judged[id] = print;
+  }
+  return Object.keys(judged).length > 0 ? judged : undefined;
+}
+
 /** Reads a stored property value (version 1 from the spike, or version 2). */
 export function coerceVerdict(raw: unknown): Verdict | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -169,8 +187,12 @@ export function coerceVerdict(raw: unknown): Verdict | null {
     acknowledgedAt: typeof v.acknowledgedAt === 'string' ? v.acknowledgedAt : null,
     acknowledgedReason: typeof v.acknowledgedReason === 'string' ? v.acknowledgedReason : null,
     summary: cleanSummary(v.summary),
+    ...withJudged(judgedMap(v.judged)),
   });
 }
+
+const withJudged = (judged: Record<string, string> | undefined) =>
+  judged && Object.keys(judged).length > 0 ? { judged } : {};
 
 /** Keeps an acknowledgement only while it still covers every conflict. */
 function carryAcknowledgement(prev: Verdict | null, conflicts: Conflict[]) {
@@ -225,6 +247,8 @@ export function nextDeepVerdict(
     now: Date;
     by: string | null;
     summary: string | null;
+    /** Fingerprints of the decisions Rovo judged (see decisionFingerprint). */
+    judged?: Record<string, string>;
   },
 ): Verdict {
   const conflicts = input.status === 'conflict' ? input.conflicts : [];
@@ -240,6 +264,7 @@ export function nextDeepVerdict(
     dismissed: (prev?.dismissed ?? []).filter((id) => !conflicts.some((c) => c.decisionId === id)),
     summary: input.summary,
     ...carryAcknowledgement(prev, conflicts),
+    ...withJudged(input.judged),
   });
 }
 
@@ -293,7 +318,9 @@ export function sameVerdict(a: Verdict | null, b: Verdict | null): boolean {
  * True when a stored Deep check no longer stands. Rovo judged the work item against the
  * decisions of that moment, so the verdict expires when a decision it cites leaves Active,
  * or when a decision that became Active or changed after the check now matches the work
- * item (`likelyIds`, from the instant check). The text hash covers changes to the work item.
+ * item (`likelyIds`, from the instant check). An edit that leaves what a judged decision
+ * rules out unchanged (its fingerprint) keeps the verdict. The text hash covers changes
+ * to the work item.
  */
 export function deepVerdictStale(stored: Verdict | null, decisions: Decision[], likelyIds: string[]): boolean {
   if (!stored || stored.source !== 'deep') return false;
@@ -304,7 +331,8 @@ export function deepVerdictStale(stored: Verdict | null, decisions: Decision[], 
   const cited = new Set(stored.conflicts.map((c) => c.decisionId));
   return likelyIds.some((id) => {
     const decision = active.get(id);
-    return !!decision && !cited.has(id) && Date.parse(decision.updatedAt) > checkedAt;
+    if (!decision || cited.has(id) || !(Date.parse(decision.updatedAt) > checkedAt)) return false;
+    return stored.judged?.[id] !== decisionFingerprint(decision);
   });
 }
 

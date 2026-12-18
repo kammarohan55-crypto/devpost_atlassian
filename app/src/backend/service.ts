@@ -11,6 +11,7 @@ import {
   acknowledgeVerdict,
   citesAny,
   clearedByDeep,
+  decisionFingerprint,
   deepVerdictStale,
   dismissInVerdict,
   nextDeepVerdict,
@@ -185,6 +186,14 @@ export async function saveDeepVerdict(
 
   const titles = new Map(decisions.map((d) => [d.id, d.title]));
   const conflicts = parsed.conflicts.map((c) => ({ ...c, title: titles.get(c.decisionId) }));
+  // Remember what each candidate decision ruled out when Rovo judged it, so a later edit
+  // that leaves that unchanged (a new owner, a clearer rationale) keeps this verdict.
+  const candidates = instantCheck(issue.value.text, decisions);
+  const judgedIds = new Set([...candidates.likely, ...candidates.related].map((m) => m.decision.id));
+  for (const c of conflicts) judgedIds.add(c.decisionId);
+  const judged = Object.fromEntries(
+    decisions.filter((d) => d.status === 'Active' && judgedIds.has(d.id)).map((d) => [d.id, decisionFingerprint(d)]),
+  );
   const next = nextDeepVerdict(prev, {
     status: parsed.status,
     conflicts,
@@ -192,6 +201,7 @@ export async function saveDeepVerdict(
     now: new Date(),
     by: accountId,
     summary: parsed.summary,
+    judged,
   });
   const written = await writeVerdict(issueKey, next, 'user');
   if (!written.ok) return fail(`${written.error} Saving a verdict needs permission to edit the work item.`);

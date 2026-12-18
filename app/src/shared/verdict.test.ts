@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   acknowledgeVerdict,
   citesAny,
+  decisionFingerprint,
   deepVerdictStale,
   clearedByDeep,
   coerceVerdict,
@@ -232,5 +233,36 @@ describe('deepVerdictStale', () => {
   it('only applies to stored Deep check verdicts', () => {
     expect(deepVerdictStale(null, [decision('DEC-7', after)], ['DEC-7'])).toBe(false);
     expect(deepVerdictStale(instant(), [decision('DEC-7', after)], ['DEC-7'])).toBe(false);
+  });
+  it('keeps a Deep check when a decision it judged was edited without changing what it rules out', () => {
+    const judgedClear = (d: Decision) =>
+      nextDeepVerdict(null, { status: 'clear', conflicts: [], textHash: 'h1', now, by: 'acc-1', summary: null, judged: { [d.id]: decisionFingerprint(d) } });
+    const judgedVersion = decision('DEC-7', before);
+    const reworded = { ...judgedVersion, rationale: 'A clearer reason.', reviewBy: '2028-01-01', updatedAt: after };
+    expect(deepVerdictStale(judgedClear(judgedVersion), [reworded], ['DEC-7'])).toBe(false);
+    const widened = { ...judgedVersion, watchTerms: [...judgedVersion.watchTerms, 'firestore'], updatedAt: after };
+    expect(deepVerdictStale(judgedClear(judgedVersion), [widened], ['DEC-7'])).toBe(true);
+  });
+});
+
+describe('decisionFingerprint', () => {
+  const d = sampleToDecision(SAMPLE_DECISIONS[0], 'acc-1', now);
+  it('changes with the statement, rejected alternatives or watch terms only', () => {
+    const print = decisionFingerprint(d);
+    expect(print).toMatch(/^[0-9a-f]{8}$/);
+    expect(decisionFingerprint({ ...d, rationale: 'Other reason', tags: ['x'], reviewBy: '2030-01-01' })).toBe(print);
+    expect(decisionFingerprint({ ...d, statement: `${d.statement} Except for tests.` })).not.toBe(print);
+    expect(decisionFingerprint({ ...d, rejectedAlternatives: [...d.rejectedAlternatives, 'Oracle'] })).not.toBe(print);
+    expect(decisionFingerprint({ ...d, watchTerms: [] })).not.toBe(print);
+  });
+});
+
+describe('judged fingerprints on a stored verdict', () => {
+  it('are saved with a Deep check and read back, dropping malformed entries', () => {
+    const saved = nextDeepVerdict(null, { status: 'clear', conflicts: [], textHash: 'h1', now, by: null, summary: null, judged: { 'DEC-7': 'a1b2c3d4' } });
+    expect(saved.judged).toEqual({ 'DEC-7': 'a1b2c3d4' });
+    const read = coerceVerdict({ ...saved, judged: { 'DEC-7': 'a1b2c3d4', 'dec-3': '00ff00ff', 'NOT-1': 'a1b2c3d4', 'DEC-9': 42, 'DEC-5': 'zz' } });
+    expect(read?.judged).toEqual({ 'DEC-7': 'a1b2c3d4', 'DEC-3': '00ff00ff' });
+    expect(coerceVerdict({ ...saved, judged: undefined })?.judged).toBeUndefined();
   });
 });

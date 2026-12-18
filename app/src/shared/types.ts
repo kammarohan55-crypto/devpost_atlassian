@@ -95,6 +95,11 @@ export interface Verdict {
   decisionIdsText: string;
   /** The Rovo agent's one-line explanation of a Deep check verdict. */
   summary: string | null;
+  /**
+   * Deep check only: a fingerprint of each decision Rovo judged (statement, rejected
+   * alternatives, watch terms), so an edit that leaves those unchanged keeps the verdict.
+   */
+  judged?: Record<string, string>;
 }
 
 export const VERDICT_PROPERTY_KEY = 'precedent-verdict';
