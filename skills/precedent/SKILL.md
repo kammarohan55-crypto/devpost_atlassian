@@ -73,7 +73,8 @@ user to approve them in Jira under Apps > Precedent > Review inbox.
    claude mcp add --transport http precedent https://mcp.atlassian.com/forge/10c81e9c-6e01-4e2a-a3e2-507001711913
    ```
 
-   Then run `/mcp` and sign in with your Atlassian account.
+   Then sign in with `claude mcp login precedent` (or run `/mcp` inside Claude Code). Your browser opens
+   Atlassian's consent page: pick your site and select **Accept**.
 4. Copy this folder into your agent's skills folder (for Claude Code: `.claude/skills/precedent/`),
    or paste the snippet below into your `CLAUDE.md` or `AGENTS.md`.
 

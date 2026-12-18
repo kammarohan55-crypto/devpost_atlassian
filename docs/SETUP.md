@@ -96,7 +96,10 @@ If Rovo is off, the panel says so and hides the Deep check button. Everything el
    claude mcp add --transport http precedent https://mcp.atlassian.com/forge/10c81e9c-6e01-4e2a-a3e2-507001711913
    ```
 
-3. Start `claude`, run `/mcp`, select **precedent** and sign in with your Atlassian account. Pick your site.
+3. Sign in: run `claude mcp login precedent` (or start `claude`, run `/mcp` and select **precedent**). Your
+   browser opens Atlassian's consent page, *"Claude Code is requesting access to Precedent"*. Pick your site
+   and select **Accept**. If it says the server is *awaiting approval* (you are in a clone of this repository),
+   start `claude` once in that folder, confirm the servers from its `.mcp.json`, then run the login again.
 4. Ask: *"We need faster session storage. Move the session store to MongoDB."*
    Claude calls `check-change`, gets LIKELY_CONFLICT with DEC-7, and stops to explain the decision instead
    of writing the code.
