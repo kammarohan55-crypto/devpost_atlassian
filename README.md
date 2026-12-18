@@ -1,4 +1,4 @@
-# Precedent
+# <img src="docs/assets/precedent-icon-256.png" alt="" width="40" align="top"> Precedent
 
 [![CI](https://github.com/kammarohan55-crypto/devpost_atlassian/actions/workflows/ci.yml/badge.svg)](https://github.com/kammarohan55-crypto/devpost_atlassian/actions/workflows/ci.yml)
 
@@ -41,7 +41,7 @@ Built for [Codegeist 2026](https://codegeist.devpost.com/) (Apps for Software Te
 - **AI at write time, deterministic at read time.** When a decision is recorded, people (or the Rovo agent,
   or a coding agent's own model) describe what it rejected and which words signal a conflict. Every later
   check is a fast exact match, so it can run on every work item for free. AI runs again only for a Deep check.
-- **$0 to run.** No Forge LLM module and no paid APIs. Reasoning happens in the site's own Rovo agent, or in the
+- **$0 to run, Runs on Atlassian.** No Forge LLM module, no paid APIs and no egress. Reasoning happens in the site's own Rovo agent, or in the
   coding agent's model when called over MCP. Data stays in Atlassian (Forge KVS and Jira issue properties).
 - **Safe with AI inputs.** Action inputs are written by an LLM, so they are never used for authorisation: work
   item keys from the Rovo context win, every Jira call runs as the user, and a verdict can only cite decisions
@@ -62,7 +62,9 @@ Built for [Codegeist 2026](https://codegeist.devpost.com/) (Apps for Software Te
 
 ## Try it
 
-See **[docs/SETUP.md](docs/SETUP.md)** for the step-by-step guide (install, sample data, Rovo, guardrail, MCP).
+**[Install Precedent on your Jira Cloud site](https://developer.atlassian.com/console/install/10c81e9c-6e01-4e2a-a3e2-507001711913?signature=AYABeNnNzjuKUPCM3sCN%2Bro1toIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucByZzfVs0pxRzHMLiaLnUG5QAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDENHCd%2By1OIfliWjfgIBEIA7sX7EZrGOl%2BturzbMxykl2Ku%2Fz8GNo8%2BUXCKoNkzAXAC%2BhjmYEtBaxUa6FchM7cAHUjaPptATk5AAafgAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFg23A8a%2F6KR1zu9nd2SThLAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMLBArhP60KC%2BIcEo9AgEQgDtS0QtHWpp23ZT5jcin03zf72C8O6n2YJt1SHtt%2BzGMiATEqpLqfCTsv1v8ZCfuCmoQraQR0rpCU2XbngAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAXRV4p6gecmj6ngkHjDZz6sAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzvrQZopfGd%2BDuxAAACARCAOxfGFxybrQI2zog4FtxZMGqD9rU%2BKTZxOVZnxj8KzYhxYc6qde8VtNcsij9AG0zv2%2Fsuf1LNI0l%2FubgcAgAAAAAMAAAQAAAAAAAAAAAAAAAAACzrgtNwcgXTNe6sqoVaYt%2F%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKJ4x2kx1krhSAU6uD7LFYLa41M2mzRu40hpnlCsqIljIjDb94el1fcI0yuOGs1Nra9VW3V1JbwmibTegumJdDBUKQ%3D&product=jira)** (production build, eligible for Runs on Atlassian).
+Then follow **[docs/SETUP.md](docs/SETUP.md)**: about 5 minutes for sample data, a conflict on a work item,
+Rovo, the workflow guardrail and MCP.
 
 For coding agents, use the open-source skill file **[skills/precedent/SKILL.md](skills/precedent/SKILL.md)**.
 

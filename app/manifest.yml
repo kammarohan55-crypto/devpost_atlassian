@@ -3,6 +3,7 @@ modules:
     - key: precedent-agent
       name: Precedent
       description: Remembers what your team has decided and flags work that contradicts it.
+      icon: resource:assets;precedent.svg
       prompt: >
         You are Precedent, the memory of what this team has already decided. You help people
         avoid contradicting decisions the team made on purpose, and you keep the decision
@@ -253,6 +254,7 @@ modules:
         function: ui-resolver
       title: Precedent
       label: Decision check
+      icon: resource:assets;precedent.svg
       dynamicProperties:
         function: context-status-fn
   jira:globalPage:
@@ -321,6 +323,8 @@ resources:
     path: src/frontend/context.tsx
   - key: register-ui
     path: src/frontend/register.tsx
+  - key: assets
+    path: static/assets
 app:
   runtime:
     name: nodejs24.x
