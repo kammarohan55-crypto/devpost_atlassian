@@ -65,7 +65,8 @@ Then open **Apps > Precedent**:
 2. Select **Deep check with Rovo**. Rovo chat opens beside the work item with the Precedent agent.
    Rovo asks you to confirm "Save decision verdict": select **Confirm selected**.
 3. The agent sees that removing MongoDB agrees with DEC-7, and saves the verdict **clear** with a
-   one-line explanation. The panel updates by itself within a few seconds.
+   one-line explanation. An open panel updates by itself within a few seconds and shows
+   *Deep check by Rovo*. If the panel closed when Rovo opened, select the **Precedent** row again.
 
 Rovo chat needs a browser window about 1280 px wide or more. If nothing opens, widen the window, or open
 **Ask Rovo** in the top bar, pick **Precedent** and ask "Deep check" followed by the work item key.
@@ -114,8 +115,10 @@ For better behaviour, give the agent the skill file:
   **Apps**, as a row named **Precedent**. Select the row to expand it. On narrow windows it moves below
   the description.
 - **The panel says "No decisions recorded yet".** Do step 2 first.
-- **"Sample data only loads into an empty register".** Your register already has decisions. Use
-  **Remove sample data** (it removes only the sample) or add decisions yourself.
+- **"Sample data only loads into an empty register".** Your register already has decisions. On the
+  **Setup** tab, **Remove sample data** removes only the sample, and **Start over** deletes every decision
+  (Jira admins only, after a confirmation). Either way, work items with an open conflict are rechecked, so
+  none stays blocked.
 - **The guardrail is not in the list of rules.** It is offered for company-managed and team-managed
   projects, under *Validate details*. Make sure you are editing the workflow of the right project.
 - **MCP: "no sites available".** The admin toggle in step 7.1 is per site. Turn on the tools first.

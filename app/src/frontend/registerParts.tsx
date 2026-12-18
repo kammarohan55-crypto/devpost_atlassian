@@ -87,11 +87,13 @@ export interface RecheckSummary {
 
 type SaveResult = { ok: true; decision: Decision; recheck?: RecheckSummary } | { ok: false; error: string };
 
-/** One sentence about the work items rechecked after a decision left Active. */
-export function recheckText(recheck: RecheckSummary | null | undefined): string {
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** One sentence about the work items rechecked after decisions left Active or were deleted. */
+export function recheckText(recheck: RecheckSummary | null | undefined, subject?: string): string {
   if (!recheck || recheck.rechecked + recheck.failed === 0) return '';
-  const items = `${recheck.rechecked} work item${recheck.rechecked === 1 ? '' : 's'}`;
-  const against = recheck.decisionIds && recheck.decisionIds.length > 0 ? recheck.decisionIds.join(', ') : 'it';
+  const items = plural(recheck.rechecked, 'work item');
+  const against = subject ?? (recheck.decisionIds && recheck.decisionIds.length > 0 ? recheck.decisionIds.join(', ') : 'it');
   const cleared = `${recheck.cleared} no longer conflict${recheck.cleared === 1 ? 's' : ''}`;
   const failed = recheck.failed > 0 ? ` ${recheck.failed} could not be read.` : '';
   return ` Rechecked ${items} flagged against ${against}: ${cleared}.${failed}`;

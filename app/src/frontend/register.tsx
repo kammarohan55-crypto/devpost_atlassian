@@ -12,6 +12,11 @@ import ForgeReconciler, {
   Inline,
   Link,
   Lozenge,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalTitle,
   ModalTransition,
   SectionMessage,
   Select,
@@ -33,6 +38,7 @@ import {
   DecisionForm,
   DecisionTable,
   InboxList,
+  plural,
   recheckText,
   type FormMode,
   type RecheckSummary,
@@ -71,6 +77,7 @@ const SetupPanel = (props: {
   busy: boolean;
   onLoadSample: () => void;
   onRemoveSample: () => void;
+  onStartOver: () => void;
   onFlash: (flash: Flash) => void;
 }) => {
   const { setup } = props;
@@ -78,6 +85,7 @@ const SetupPanel = (props: {
   const [created, setCreated] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   const [rovoOn, setRovoOn] = useState<boolean | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
     rovo
@@ -126,13 +134,18 @@ const SetupPanel = (props: {
             <Button appearance="subtle" isDisabled={props.busy || setup.sampleCount === 0} onClick={props.onRemoveSample}>
               Remove sample data
             </Button>
+            <Button appearance="subtle" isDisabled={props.busy || setup.decisionCount === 0} onClick={() => setConfirmReset(true)}>
+              Start over
+            </Button>
           </ButtonGroup>
         ) : (
           <Text size="small">Ask a Jira admin to load or remove sample data.</Text>
         )}
         {setup.decisionCount > 0 && setup.sampleCount === 0 ? (
           <Text size="small" color="color.text.subtle">
-            Your register already has decisions, so sample data stays off.
+            {setup.isAdmin
+              ? 'Sample data only loads into an empty register. Start over clears it.'
+              : 'Your register already has decisions, so sample data stays off.'}
           </Text>
         ) : null}
       </Step>
@@ -212,6 +225,38 @@ const SetupPanel = (props: {
           </Link>
         </Text>
       </Step>
+
+      <ModalTransition>
+        {confirmReset ? (
+          <Modal onClose={() => setConfirmReset(false)}>
+            <ModalHeader>
+              <ModalTitle appearance="danger">Start over?</ModalTitle>
+            </ModalHeader>
+            <ModalBody>
+              <Text>
+                {`This deletes ${setup.decisionCount === 1 ? 'the one decision' : `all ${setup.decisionCount} decisions`} ` +
+                  'in the register, with their history and health. Work items with an open conflict are rechecked, so ' +
+                  'none stays blocked. This cannot be undone.'}
+              </Text>
+            </ModalBody>
+            <ModalFooter>
+              <Button appearance="subtle" onClick={() => setConfirmReset(false)}>
+                Cancel
+              </Button>
+              <Button
+                appearance="danger"
+                isDisabled={props.busy}
+                onClick={() => {
+                  setConfirmReset(false);
+                  props.onStartOver();
+                }}
+              >
+                Delete all decisions
+              </Button>
+            </ModalFooter>
+          </Modal>
+        ) : null}
+      </ModalTransition>
     </Stack>
   );
 };
@@ -239,13 +284,15 @@ const App = () => {
     void loadSetup();
   }, [loadDecisions, loadSetup]);
 
-  const act = async (call: () => Promise<unknown>, success: string) => {
+  // `success` is the flash text, or builds it from the result (for counts).
+  const act = async (call: () => Promise<unknown>, success: string | ((result: Record<string, unknown>) => string)) => {
     setBusy(true);
     setFlash(null);
     try {
       const result = (await call()) as Result;
       const recheck = result.ok ? (result.recheck as RecheckSummary | undefined) : undefined;
-      setFlash(result.ok ? { appearance: 'success', text: success + recheckText(recheck) } : { appearance: 'error', text: result.error });
+      const text = result.ok ? (typeof success === 'string' ? success + recheckText(recheck) : success(result)) : '';
+      setFlash(result.ok ? { appearance: 'success', text } : { appearance: 'error', text: result.error });
       await Promise.all([loadDecisions(), loadSetup()]);
     } catch {
       setFlash({ appearance: 'error', text: 'Something went wrong. Try again.' });
@@ -262,7 +309,15 @@ const App = () => {
     void act(() => invoke('changeStatus', { id: d.id, action: 'revoke' }), `${d.id} is revoked and no longer guards work.`);
   const loadSample = () =>
     void act(() => invoke('loadSampleData'), 'Loaded the Acme Payments sample register. Next: create the sample work items.');
-  const removeSample = () => void act(() => invoke('removeSampleData'), 'Removed the sample decisions.');
+  const removedText = (lead: (count: number) => string) => (result: Record<string, unknown>) =>
+    lead(Number(result.count ?? 0)) + recheckText(result.recheck as RecheckSummary | undefined, 'them');
+  const removeSample = () =>
+    void act(() => invoke('removeSampleData'), removedText((n) => `Removed ${plural(n, 'sample decision')}.`));
+  const startOver = () =>
+    void act(
+      () => invoke('resetRegister'),
+      removedText((n) => `Started over: deleted ${plural(n, 'decision')}. The register is empty.`),
+    );
 
   const onSaved = (decision: Decision, kind: FormMode['kind'], recheck?: RecheckSummary) => {
     setForm(null);
@@ -368,7 +423,14 @@ const App = () => {
 
         <TabPanel>
           <Box xcss={panelStyle}>
-            <SetupPanel setup={setup} busy={busy} onLoadSample={loadSample} onRemoveSample={removeSample} onFlash={setFlash} />
+            <SetupPanel
+              setup={setup}
+              busy={busy}
+              onLoadSample={loadSample}
+              onRemoveSample={removeSample}
+              onStartOver={startOver}
+              onFlash={setFlash}
+            />
           </Box>
         </TabPanel>
       </Tabs>

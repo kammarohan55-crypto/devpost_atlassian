@@ -19,6 +19,7 @@ import {
   proposeRevision,
   recheckCiting,
   removeSampleData,
+  resetRegister,
   updateDecision,
   type StatusAction,
 } from './service';
@@ -31,6 +32,7 @@ const issueKeyOf = (context: unknown) => (context as Ctx)?.extension?.issue?.key
 const siteUrlOf = (context: unknown) => (context as Ctx)?.siteUrl ?? null;
 const NOT_ON_ISSUE = { ok: false, error: 'Open Precedent from a work item.' };
 const ADMIN_ONLY = { ok: false, error: 'Only Jira admins can change sample data.' };
+const ADMIN_ONLY_RESET = { ok: false, error: 'Only Jira admins can start over.' };
 
 const panelView = (d: Decision) => ({
   id: d.id,
@@ -142,6 +144,8 @@ resolver.define('loadSampleData', async ({ context }) =>
 );
 
 resolver.define('removeSampleData', async () => ((await isJiraAdmin()) ? removeSampleData() : ADMIN_ONLY));
+
+resolver.define('resetRegister', async () => ((await isJiraAdmin()) ? resetRegister() : ADMIN_ONLY_RESET));
 
 resolver.define('createSampleIssues', async ({ payload }) => {
   const projectKey = typeof payload?.projectKey === 'string' ? payload.projectKey.trim().toUpperCase() : '';

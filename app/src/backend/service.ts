@@ -341,15 +341,31 @@ export async function recheckCiting(decisionIds: string[]): Promise<RecheckSumma
 export async function loadSampleData(accountId: string | null): Promise<{ ok: true; count: number } | Failure> {
   const existing = await listDecisions();
   if (existing.length > 0) {
-    return fail('Sample data only loads into an empty register. Remove the existing decisions first.');
+    return fail('Sample data only loads into an empty register. Start over on the Setup tab clears it.');
   }
   const now = new Date();
   await insertSampleDecisions(SAMPLE_DECISIONS.map((s) => sampleToDecision(s, accountId, now)));
   return { ok: true, count: SAMPLE_DECISIONS.length };
 }
 
-export async function removeSampleData(): Promise<{ ok: true; count: number }> {
-  const sample = (await listDecisions()).filter((d) => d.sample);
-  for (const decision of sample) await deleteDecision(decision.id);
-  return { ok: true, count: sample.length };
+type Removal = { ok: true; count: number; recheck: RecheckSummary };
+
+/** Deletes decisions, then rechecks the open conflicts that cited them so no work item stays blocked. */
+async function deleteDecisions(decisions: Decision[]): Promise<Removal> {
+  for (const decision of decisions) await deleteDecision(decision.id);
+  const recheck = await recheckCiting(decisions.map((d) => d.id));
+  return { ok: true, count: decisions.length, recheck };
+}
+
+export async function removeSampleData(): Promise<Removal> {
+  return deleteDecisions((await listDecisions()).filter((d) => d.sample));
+}
+
+/**
+ * Start over: deletes every decision, for example after a trial or a demo. Numbering
+ * continues (no id is reused), so an old work item never points at a different decision.
+ * The resolver allows Jira admins only.
+ */
+export async function resetRegister(): Promise<Removal> {
+  return deleteDecisions(await listDecisions());
 }
