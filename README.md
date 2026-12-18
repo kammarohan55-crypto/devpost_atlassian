@@ -68,8 +68,9 @@ Rovo, the workflow guardrail and MCP.
 
 For coding agents, use the open-source skill file **[skills/precedent/SKILL.md](skills/precedent/SKILL.md)**.
 
-Precedent's own architecture decisions are in **[docs/decisions](docs/decisions/README.md)** as ADRs. We keep them
-in Precedent as well, and the coding agent that builds Precedent checks its changes against them over MCP.
+Precedent's own architecture decisions are in **[docs/decisions](docs/decisions/README.md)** as ADRs. A coding agent
+imports all five into Precedent's review inbox with one prompt over MCP (setup guide, step 7); we ran exactly that
+against the production build.
 
 ## Develop
 
