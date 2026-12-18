@@ -28,6 +28,7 @@ import ForgeReconciler, {
 import { invoke, rovo, router } from '@forge/bridge';
 import { AGENT_KEY, AGENT_NAME, REGISTER_MODULE_KEY, type Verdict } from '../shared/types';
 import { shouldWaitForDeep } from '../shared/verdict';
+import { when } from './format';
 
 interface PanelDecision {
   id: string;
@@ -70,12 +71,6 @@ const cardStyle = xcss({
   borderRadius: 'border.radius',
   padding: 'space.150',
 });
-
-function when(iso: string | null): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
-}
 
 const Header = ({ verdict }: { verdict: Verdict }) => {
   const label = verdict.status === 'clear'
@@ -282,6 +277,7 @@ const App = () => {
   const { verdict, decisions, issueKey } = state;
   const byId = new Map(decisions.map((d) => [d.id, d]));
   const open = verdict.open === 'yes';
+  const deepIsNext = verdict.source !== 'deep' && !verdict.acknowledged;
   const related = verdict.related.filter((r) => !verdict.dismissed.includes(r.decisionId));
   const deepCheck = () => {
     setMessage(null);
@@ -381,7 +377,8 @@ const App = () => {
 
       <Inline space="space.100" shouldWrap>
         {rovoEnabled ? (
-          <Button appearance="primary" onClick={deepCheck}>
+          // The main next step until Rovo has judged this work item or someone accepted the exception.
+          <Button appearance={deepIsNext ? 'primary' : 'default'} onClick={deepCheck}>
             Deep check with Rovo
           </Button>
         ) : null}
@@ -426,9 +423,11 @@ const App = () => {
         </Stack>
       ) : null}
 
-      <Button appearance="subtle" onClick={openRegister}>
-        Open the decision register
-      </Button>
+      <Inline>
+        <Button appearance="subtle" onClick={openRegister}>
+          Open the decision register
+        </Button>
+      </Inline>
 
       <ModalTransition>
         {ackOpen ? (

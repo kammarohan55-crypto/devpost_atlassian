@@ -18,10 +18,11 @@ Built for [Codegeist 2026](https://codegeist.devpost.com/) (Apps for Software Te
 | **Every Jira work item** | A *Decision check* panel shows, with zero clicks, whether the work item contradicts an active decision. The instant check is deterministic and needs no AI. |
 | **Rovo** | *Deep check with Rovo* asks the Precedent agent to judge each candidate decision. It tells "migrate to MongoDB" (conflict) from "remove the old MongoDB driver" (agrees with the decision) and saves the verdict. |
 | **Resolution** | Accept an exception (with a reason), mark *not a conflict*, or **propose a change to the decision** right from the work item. Who, when and why is recorded on the work item and in the decision's history. |
+| **Work already in flight** | A new decision guards existing work too. When a decision is recorded, approved or edited, Precedent searches open work items for what it rejects and flags the ones that already contradict it. An earlier Rovo verdict gives way to the instant check when a newer decision applies, so a stale "clear" never hides a conflict. |
 | **Decisions that evolve** | A proposed change waits in the review inbox with a diff against the current decision. When a reviewer approves it, the old decision is superseded and Precedent rechecks every open conflict it caused, so work it no longer blocks is cleared at once. |
 | **Workflow guardrail** | An optional workflow validator blocks *Start work* while a conflict is unresolved. |
-| **AI coding agents (MCP)** | Claude Code, Cursor and Rovo Dev call `check-change` before they build. On a likely conflict the agent stops and explains the decision to the developer. Agents can also propose decisions, for example by importing ADR files. |
-| **Decision register** | A Jira page with the register, a review inbox for proposed decisions, open conflicts across projects (JQL) and setup. **Decision health** turns conflicts into feedback: "Teams accepted 3 exceptions. Is it still the right call?", "4 false alarms. Tighten its watch terms?", "Its review date has passed." |
+| **AI coding agents (MCP)** | Claude Code, Cursor and Rovo Dev call `check-change` before they build. On a likely conflict the agent stops and explains the decision to the developer. If the developer goes ahead anyway, the agent calls `record-exception`: the override is **logged on the decision in Jira** with who, what and why, so an agent can never quietly route around a team decision. Agents can also propose decisions, for example by importing ADR files. |
+| **Decision register** | A Jira page with the register, a review inbox for proposed decisions, open conflicts across projects (JQL) and setup. Each decision opens to its full record and **activity**: every flag, exception and change, including exceptions accepted in coding agents. **Decision health** turns conflicts into feedback: "Teams accepted 3 exceptions. Is it still the right call?", "4 false alarms. Tighten its watch terms?", "Its review date has passed." |
 
 ## How it works
 
@@ -32,7 +33,7 @@ Built for [Codegeist 2026](https://codegeist.devpost.com/) (Apps for Software Te
                  │                                                   precedent-verdict   │
  Rovo chat ──────┤ Precedent agent ──► check-change / save-verdict ──┘   │               │
                  │                                                       ├─► JQL index   │
- Claude Code ────┤ rovo:mcp ──► check-change / search / propose          └─► workflow    │
+ Claude Code ────┤ rovo:mcp ──► check / search / propose / exception    └─► workflow    │
                  │                                                           validator   │
  Jira page ──────┤ register, review inbox, open conflicts, setup ──► Forge KVS (decisions)│
                  └───────────────────────────────────────────────────────────────────────┘
@@ -52,8 +53,8 @@ Built for [Codegeist 2026](https://codegeist.devpost.com/) (Apps for Software Te
 | Module | Key | Purpose |
 | --- | --- | --- |
 | `rovo:agent` | `precedent-agent` | Answers questions, runs Deep checks, records decisions |
-| `action` | `search-decisions`, `check-change`, `get-decision` (GET), `propose-decision` (CREATE), `save-verdict` (UPDATE), `read-work-item` (GET) | Shared by the agent and the MCP server |
-| `rovo:mcp` | `precedent-mcp` | Exposes search, check, get and propose to MCP clients |
+| `action` | `search-decisions`, `check-change`, `get-decision` (GET), `propose-decision`, `record-exception` (CREATE), `save-verdict` (UPDATE), `read-work-item` (GET) | Shared by the agent and the MCP server |
+| `rovo:mcp` | `precedent-mcp` | Exposes search, check, get, propose and record-exception to MCP clients |
 | `jira:issueContext` | `precedent-context` | The *Decision check* panel, with a status lozenge on every work item |
 | `jira:globalPage` | `precedent-register` | Register, review inbox, open conflicts, setup |
 | `jira:workflowValidator` | `precedent-guardrail` | Jira expression on the verdict property |
@@ -77,7 +78,7 @@ against the production build.
 ```bash
 cd app
 npm install
-npm test          # Vitest: matcher, verdict, revision, health and input logic
+npm test          # Vitest: matcher, verdict, revision, health, JQL and input logic
 npm run typecheck
 forge lint
 forge deploy -e development

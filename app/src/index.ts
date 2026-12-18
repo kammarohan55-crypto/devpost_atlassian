@@ -6,6 +6,7 @@ export {
   getDecisionAction,
   proposeDecisionAction,
   saveVerdictAction,
+  recordExceptionAction,
   readWorkItemAction,
 } from './backend/actions';
 export { handler as uiResolver } from './backend/resolvers';

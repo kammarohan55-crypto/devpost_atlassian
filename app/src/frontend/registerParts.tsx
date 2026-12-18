@@ -4,7 +4,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Box,
   Button,
-  ButtonGroup,
   DatePicker,
   DynamicTable,
   EmptyState,
@@ -37,6 +36,7 @@ import { invoke } from '@forge/bridge';
 import type { Decision, DecisionStatus, Verdict } from '../shared/types';
 import { decisionNumber } from '../shared/text';
 import { healthSignals, needingAttention } from '../shared/health';
+import { plural, type RecheckSummary } from '../shared/recheck';
 
 export const cardStyle = xcss({
   borderColor: 'color.border',
@@ -77,27 +77,9 @@ interface FormValues {
   sourceUrls: string;
 }
 
-export interface RecheckSummary {
-  rechecked: number;
-  cleared: number;
-  failed: number;
-  /** The decisions that left Active, whose conflicts were rechecked. */
-  decisionIds?: string[];
-}
+export { plural, recheckText, type RecheckSummary } from '../shared/recheck';
 
 type SaveResult = { ok: true; decision: Decision; recheck?: RecheckSummary } | { ok: false; error: string };
-
-export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-/** One sentence about the work items rechecked after decisions left Active or were deleted. */
-export function recheckText(recheck: RecheckSummary | null | undefined, subject?: string): string {
-  if (!recheck || recheck.rechecked + recheck.failed === 0) return '';
-  const items = plural(recheck.rechecked, 'work item');
-  const against = subject ?? (recheck.decisionIds && recheck.decisionIds.length > 0 ? recheck.decisionIds.join(', ') : 'it');
-  const cleared = `${recheck.cleared} no longer conflict${recheck.cleared === 1 ? 's' : ''}`;
-  const failed = recheck.failed > 0 ? ` ${recheck.failed} could not be read.` : '';
-  return ` Rechecked ${items} flagged against ${against}: ${cleared}.${failed}`;
-}
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -237,11 +219,18 @@ export const DecisionForm = (props: {
 
 const Health = ({ decision }: { decision: Decision }) => {
   const { flagged, acknowledged, dismissed } = decision.stats;
-  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const kinds = new Set(healthSignals(decision, today()).map((signal) => signal.kind));
+  // Only the counts that happened, so the column stays narrow: "2 flags · 1 exception".
+  const parts = [
+    flagged > 0 ? plural(flagged, 'flag') : '',
+    acknowledged > 0 ? plural(acknowledged, 'exception') : '',
+    dismissed > 0 ? plural(dismissed, 'false alarm') : '',
+  ].filter(Boolean);
   return (
     <Stack space="space.050">
-      <Text size="small">{`${count(flagged, 'flag')} · ${count(acknowledged, 'exception')} · ${count(dismissed, 'false alarm')}`}</Text>
+      <Text size="small" color={parts.length > 0 ? 'color.text' : 'color.text.subtle'}>
+        {parts.length > 0 ? parts.join(' · ') : 'No flags yet'}
+      </Text>
       <Inline space="space.050" shouldWrap>
         {kinds.has('exceptions') || kinds.has('friction') ? <Lozenge appearance="moved">Revisit?</Lozenge> : null}
         {kinds.has('review-due') ? <Lozenge appearance="new">Review due</Lozenge> : null}
@@ -277,9 +266,8 @@ export const AttentionPanel = (props: { decisions: Decision[]; busy: boolean; on
 export const DecisionTable = (props: {
   decisions: Decision[];
   busy: boolean;
-  onEdit: (d: Decision) => void;
-  onSupersede: (d: Decision) => void;
-  onRevoke: (d: Decision) => void;
+  /** Opens the detail view, which holds Edit, Supersede and Revoke. */
+  onOpen: (d: Decision) => void;
 }) => {
   const head = {
     cells: [
@@ -295,7 +283,14 @@ export const DecisionTable = (props: {
   const rows = props.decisions.map((d) => ({
     key: d.id,
     cells: [
-      { key: decisionNumber(d.id), content: <Text weight="bold">{d.id}</Text> },
+      {
+        key: decisionNumber(d.id),
+        content: (
+          <Button appearance="subtle" spacing="compact" onClick={() => props.onOpen(d)}>
+            {d.id}
+          </Button>
+        ),
+      },
       {
         key: `${d.id}-decision`,
         content: (
@@ -311,26 +306,14 @@ export const DecisionTable = (props: {
       },
       { key: `${d.id}-rejected`, content: <Text size="small">{d.rejectedAlternatives.join(', ') || '—'}</Text> },
       { key: `${d.id}-status`, content: <StatusLozenge status={d.status} /> },
-      { key: `${d.id}-owner`, content: d.ownerAccountId ? <User accountId={d.ownerAccountId} /> : <Text>—</Text> },
+      { key: `${d.id}-owner`, content: d.ownerAccountId ? <User accountId={d.ownerAccountId} hideDisplayName /> : <Text>—</Text> },
       { key: `${d.id}-health`, content: <Health decision={d} /> },
       {
         key: `${d.id}-actions`,
         content: (
-          <ButtonGroup>
-            <Button appearance="subtle" isDisabled={props.busy} onClick={() => props.onEdit(d)}>
-              Edit
-            </Button>
-            {d.status === 'Active' ? (
-              <Button appearance="subtle" isDisabled={props.busy} onClick={() => props.onSupersede(d)}>
-                Supersede
-              </Button>
-            ) : null}
-            {d.status === 'Active' ? (
-              <Button appearance="subtle" isDisabled={props.busy} onClick={() => props.onRevoke(d)}>
-                Revoke
-              </Button>
-            ) : null}
-          </ButtonGroup>
+          <Button appearance="subtle" onClick={() => props.onOpen(d)}>
+            Details
+          </Button>
         ),
       },
     ],

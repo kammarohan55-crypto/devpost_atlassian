@@ -17,6 +17,7 @@ before you build it, so you don't undo a decision nobody told you about.
 | `search-decisions` | Answer "what did we decide about X?" |
 | `get-decision` | Read one decision (for example `DEC-7`) in full, with its history |
 | `propose-decision` | Propose a new decision. It waits for a person to approve it in Jira. |
+| `record-exception` | Log that the user goes ahead with a change that contradicts a decision, with their reason |
 
 ## 1. Check before you change architecture
 
@@ -34,8 +35,12 @@ Describe the change in one sentence, for example
 
 - **LIKELY_CONFLICT**: stop. Don't write the code yet. Tell the user which decision it contradicts
   (id and title), why the team decided it (rationale) and what it rejected. Ask how to proceed.
-  Continue only if the user explicitly accepts the exception. If they want the decision itself to
-  change, offer to call `propose-decision` with `supersedesId` set to that decision's id.
+  Continue only if the user explicitly accepts the exception. Then, before writing code, call
+  `record-exception` with the `decisionId`, the `change` in one sentence and the user's `reason` in
+  their words (add `workItemKey` if the branch or task names one). The exception is logged on the
+  decision, so the team sees it in Jira. Mention "Exception to DEC-n" and the reason in the commit
+  message or pull request. If they want the decision itself to change, offer to call
+  `propose-decision` with `supersedesId` set to that decision's id.
 - **RELATED**: follow the related decisions, and mention them when they shape your approach.
 - **NO_MATCH**: proceed, but skim `otherActiveDecisions` for anything that clearly applies.
 
@@ -84,6 +89,7 @@ user to approve them in Jira under Apps > Precedent > Review inbox.
 ## Team decisions (Precedent)
 Before adding or swapping a dependency, database, framework, API style, broker, auth method or
 deployment step, call the Precedent `check-change` tool with a one-line description of the change.
-If it returns LIKELY_CONFLICT, stop and ask me before writing code. When I make a new technical
-decision, offer to record it with `propose-decision`.
+If it returns LIKELY_CONFLICT, stop and ask me before writing code. If I accept the exception, call
+`record-exception` with my reason before you continue. When I make a new technical decision, offer to
+record it with `propose-decision`.
 ```

@@ -45,16 +45,16 @@ that contradicts a past decision: in Jira, in Rovo chat, and in AI coding agents
 | Piece | Key | Purpose |
 | --- | --- | --- |
 | `action` (GET) | `search-decisions`, `check-change`, `get-decision`, `read-work-item` | Read decisions; check a work item or a free-text change (`changeDescription`) |
-| `action` (CREATE) | `propose-decision` | Agent or MCP client proposes a decision (status Proposed, origin `ai`) |
+| `action` (CREATE) | `propose-decision`, `record-exception` | Agent or MCP client proposes a decision (status Proposed, origin `ai`), or logs a user's go-ahead despite a conflict (`agent-exception` event) |
 | `action` (UPDATE) | `save-verdict` | Agent stores its Deep check verdict on a work item |
 | `rovo:agent` | `precedent-agent` | Jobs: answer questions, Deep check, record decisions |
-| `rovo:mcp` | `precedent-mcp` | Exposes search, check, get and propose to Claude Code, Cursor, Rovo Dev and Rovo Studio |
+| `rovo:mcp` | `precedent-mcp` | Exposes search, check, get, propose and record-exception to Claude Code, Cursor, Rovo Dev and Rovo Studio |
 | `jira:issueContext` (UI Kit) | `precedent-context` | Instant check (no AI), status lozenge via `dynamicProperties`, Deep check (`rovo.open`), accept exception, not a conflict |
-| `jira:globalPage` (UI Kit) | `precedent-register` | Register, review inbox, open conflicts (JQL), setup with sample data |
+| `jira:globalPage` (UI Kit) | `precedent-register` | Register, decision detail with activity, review inbox, open conflicts (JQL), setup with sample data |
 | `jira:workflowValidator` | `precedent-guardrail` | Expression `issue.properties?.['precedent-verdict']?.open != 'yes'` |
 | `jira:entityProperty` | `precedent-verdict-index` | JQL over `open`, `status`, `decisionIdsText` |
 | `trigger` | `precedent-issue-events` | Issue created or text edited: instant check (`ignoreSelf`) |
-| Forge KVS | `decision:DEC-n`, `meta:next-decision-number` | Storage (`storage:app`). No Forge SQL. |
+| Forge KVS | `decision:DEC-n`, `meta:next-decision-number`, `flagged:DEC-n:KEY`, `deep-request:KEY` | Storage (`storage:app`). No Forge SQL. Flag markers count each work item once per decision. |
 
 **Code:** pure logic in `app/src/shared/` (tested with Vitest), backend in `app/src/backend/`
 (`service.ts` holds the business operations), UI in `app/src/frontend/`.
@@ -67,8 +67,9 @@ dismissed), `history` (last 25 events).
 **Verdict:** issue property `precedent-verdict`, version 2: `{ status: "clear" | "likely" | "conflict",
 source: "instant" | "deep", checkedAt, checkedBy, textHash, conflicts: [{ decisionId, title, reason, matchedTerm }],
 related, dismissed, acknowledged, acknowledgedIds, acknowledgedBy, acknowledgedAt, acknowledgedReason,
-open: "yes" | "no", decisionIdsText }`. A Deep check verdict is kept while the text hash is unchanged and
-every cited decision is still Active.
+open: "yes" | "no", decisionIdsText }`. A Deep check verdict is kept while the text hash is unchanged,
+every cited decision is still Active, and no Active decision updated after the check would newly flag the
+work item (`deepVerdictStale`).
 
 **Conflict check:**
 
@@ -76,6 +77,9 @@ every cited decision is still Active.
    *likely*; tag and keyword overlap is *related*.
 2. **Deep check:** the Rovo agent labels candidates CONFLICTS, RELATED or UNRELATED, then calls `save-verdict`.
 3. **Resolve and enforce:** accept an exception or dismiss in the panel; the validator and JQL read `open`.
+4. **Existing work:** recording, approving or editing a decision runs `recheckWorkItems`: it rechecks the open
+   conflicts that cite retired decisions and searches open work items (`text ~` JQL from `shared/jql.ts`) for what
+   the new or edited decision rejects, at most 20 items. Loading the sample data skips the search on purpose.
 
 ## Repo layout
 

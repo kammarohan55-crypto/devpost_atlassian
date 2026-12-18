@@ -14,7 +14,9 @@ export type DecisionEventType =
   | 'flagged'
   | 'acknowledged'
   | 'dismissed'
-  | 'change-proposed';
+  | 'change-proposed'
+  /** A person accepted a conflict through an AI agent (a coding agent over MCP, or Rovo chat). */
+  | 'agent-exception';
 
 export interface DecisionEvent {
   at: string; // ISO timestamp

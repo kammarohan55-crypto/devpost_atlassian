@@ -55,8 +55,13 @@ Then open **Apps > Precedent**:
 - **Decisions**: the register, with each decision's health: flags, exceptions and false alarms.
   **Needs attention** turns them into feedback, for example "Teams accepted 3 exceptions. Is it still the
   right call?". In the sample, DEC-4's review date has passed. Use **Revise** or **Supersede** to replace a
-  decision.
+  decision. Select a decision's id or **Details** to see its full record and **activity**: every work item it
+  flagged, each exception with its reason, and every change, with who and when.
 - **Open conflicts**: every work item with an unresolved conflict, across projects (JQL over the verdict).
+- **Record a decision**: a new decision also guards work already in flight. When you record, approve or
+  edit a decision, Precedent searches open work items for what it rejects and flags the ones that already
+  contradict it; the message says how many. (Loading the sample data skips this on purpose, so the fictional
+  Acme decisions never flag your real work.)
 
 ## 5. Deep check with Rovo (needs Rovo)
 
@@ -103,9 +108,13 @@ If Rovo is off, the panel says so and hides the Deep check button. Everything el
 4. Ask: *"We need faster session storage. Move the session store to MongoDB."*
    Claude calls `check-change`, gets LIKELY_CONFLICT with DEC-7, and stops to explain the decision instead
    of writing the code.
-5. Ask: *"Record our decision to use Redis for caching, rejecting Memcached."* Claude calls
+5. Reply: *"Go ahead anyway: it's a throwaway spike for the demo."* Claude calls `record-exception`, then
+   writes the code. In Jira, **Apps > Precedent**, select **Details** on DEC-7: its activity shows
+   *Exception accepted in an AI agent*, with your name, the change and your reason, and its health counts
+   one more exception.
+6. Ask: *"Record our decision to use Redis for caching, rejecting Memcached."* Claude calls
    `propose-decision`, and the decision appears in **Apps > Precedent > Review inbox**.
-6. Import existing ADRs: in a clone of this repository, ask *"Read the ADRs in docs/decisions and propose
+7. Import existing ADRs: in a clone of this repository, ask *"Read the ADRs in docs/decisions and propose
    each one to Precedent as a decision."* Precedent's own five architecture decisions land in the review
    inbox, each marked *Proposed by an AI agent*.
 

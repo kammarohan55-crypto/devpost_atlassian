@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   acknowledgeVerdict,
   citesAny,
+  deepVerdictStale,
   clearedByDeep,
   coerceVerdict,
   dismissInVerdict,
@@ -13,6 +14,9 @@ import {
   sameVerdict,
   shouldWaitForDeep,
 } from './verdict';
+import { sampleToDecision } from './decisionFactory';
+import { SAMPLE_DECISIONS } from './sampleData';
+import type { Decision, DecisionStatus } from './types';
 
 const now = new Date('2026-12-17T10:00:00Z');
 const dec7 = { decisionId: 'DEC-7', title: 'Stay on PostgreSQL', reason: 'Mentions "MongoDB".', matchedTerm: 'MongoDB' };
@@ -198,5 +202,35 @@ describe('citesAny', () => {
   it('skips verdicts that are already resolved', () => {
     const acked = acknowledgeVerdict(instant(), { by: 'acc-1', reason: 'Two-week spike', now });
     expect(citesAny(acked, new Set(['DEC-7']))).toBe(false);
+  });
+});
+
+describe('deepVerdictStale', () => {
+  const base = sampleToDecision(SAMPLE_DECISIONS[0], 'acc-1', now);
+  const decision = (id: string, updatedAt: string, status: DecisionStatus = 'Active'): Decision => ({ ...base, id, status, updatedAt });
+  // The Deep check ran at `now` (2026-12-17T10:00:00Z).
+  const deep = (conflicts = [] as typeof dec7[]) =>
+    nextDeepVerdict(null, { status: conflicts.length > 0 ? 'conflict' : 'clear', conflicts, textHash: 'h1', now, by: 'acc-1', summary: null });
+  const before = '2026-12-16T10:00:00.000Z';
+  const after = '2026-12-18T10:00:00.000Z';
+
+  it('keeps a Deep check while the decisions it judged are unchanged', () => {
+    expect(deepVerdictStale(deep(), [decision('DEC-7', before)], ['DEC-7'])).toBe(false);
+    expect(deepVerdictStale(deep([dec7]), [decision('DEC-7', before)], ['DEC-7'])).toBe(false);
+  });
+  it('is stale when a decision it cites left Active or was deleted', () => {
+    expect(deepVerdictStale(deep([dec7]), [decision('DEC-7', before, 'Revoked')], [])).toBe(true);
+    expect(deepVerdictStale(deep([dec7]), [], [])).toBe(true);
+  });
+  it('is stale when a decision that became Active or changed after the check now matches', () => {
+    expect(deepVerdictStale(deep(), [decision('DEC-7', after)], ['DEC-7'])).toBe(true);
+  });
+  it('ignores a newer decision that does not match, or one the check already cites', () => {
+    expect(deepVerdictStale(deep(), [decision('DEC-7', after)], [])).toBe(false);
+    expect(deepVerdictStale(deep([dec7]), [decision('DEC-7', after)], ['DEC-7'])).toBe(false);
+  });
+  it('only applies to stored Deep check verdicts', () => {
+    expect(deepVerdictStale(null, [decision('DEC-7', after)], ['DEC-7'])).toBe(false);
+    expect(deepVerdictStale(instant(), [decision('DEC-7', after)], ['DEC-7'])).toBe(false);
   });
 });

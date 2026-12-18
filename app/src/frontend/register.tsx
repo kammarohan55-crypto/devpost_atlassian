@@ -43,6 +43,7 @@ import {
   type FormMode,
   type RecheckSummary,
 } from './registerParts';
+import { DecisionDetail } from './decisionDetail';
 
 interface Setup {
   ok: true;
@@ -269,6 +270,7 @@ const App = () => {
   const [tab, setTab] = useState(0);
   const [filter, setFilter] = useState<Filter>('active');
   const [form, setForm] = useState<FormMode | null>(null);
+  const [detail, setDetail] = useState<Decision | null>(null);
   const [flash, setFlash] = useState<Flash | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -339,7 +341,7 @@ const App = () => {
         ? `${decision.id} now replaces ${decision.supersedesId}.${recheckText(recheck)}`
         : kind === 'edit'
           ? `Saved ${decision.id}.${recheckText(recheck)}`
-          : `Recorded ${decision.id}. New work items are checked against it.`;
+          : `Recorded ${decision.id}. New work items are checked against it.${recheckText(recheck)}`;
     setFlash({ appearance: 'success', text });
     setTab(0);
     void loadDecisions();
@@ -417,9 +419,7 @@ const App = () => {
                 <DecisionTable
                   decisions={shown}
                   busy={busy}
-                  onEdit={(d) => setForm({ kind: 'edit', decision: d })}
-                  onSupersede={(d) => setForm({ kind: 'supersede', decision: d })}
-                  onRevoke={revoke}
+                  onOpen={setDetail}
                 />
               </Stack>
             )}
@@ -459,6 +459,25 @@ const App = () => {
 
       <ModalTransition>
         {form ? <DecisionForm mode={form} onClose={() => setForm(null)} onSaved={onSaved} /> : null}
+        {!form && detail ? (
+          <DecisionDetail
+            decision={detail}
+            busy={busy}
+            onClose={() => setDetail(null)}
+            onEdit={(d) => {
+              setDetail(null);
+              setForm({ kind: 'edit', decision: d });
+            }}
+            onSupersede={(d) => {
+              setDetail(null);
+              setForm({ kind: 'supersede', decision: d });
+            }}
+            onRevoke={(d) => {
+              setDetail(null);
+              revoke(d);
+            }}
+          />
+        ) : null}
       </ModalTransition>
     </Stack>
   );

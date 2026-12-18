@@ -17,7 +17,7 @@ import {
   dismissForIssue,
   loadSampleData,
   proposeRevision,
-  recheckCiting,
+  recheckWorkItems,
   removeSampleData,
   resetRegister,
   updateDecision,
@@ -111,14 +111,18 @@ resolver.define('saveDecision', async ({ payload, context }) => {
   const fields = (payload?.fields ?? {}) as Record<string, unknown>;
   const id = normaliseDecisionId(payload?.id);
   if (id) {
-    // Edited terms can clear work items this decision flagged, so recheck them now.
+    // Edited terms can clear work items this decision flagged, or flag work that names a new term.
     const updated = await updateDecision(id, fields, accountOf(context));
-    return updated.ok ? { ...updated, recheck: { ...(await recheckCiting([id])), decisionIds: [id] } } : updated;
+    if (!updated.ok) return updated;
+    const recheck = await recheckWorkItems({ citing: [id], mentioning: [updated.decision] });
+    return { ...updated, recheck: { ...recheck, decisionIds: [id] } };
   }
   const created = await createDecision(fields, { accountId: accountOf(context), origin: 'human', status: 'Active' });
-  if (!created.ok || !created.decision.supersedesId) return created;
-  const retired = [created.decision.supersedesId];
-  return { ...created, recheck: { ...(await recheckCiting(retired)), decisionIds: retired } };
+  if (!created.ok) return created;
+  // Existing open work may already contradict the new decision; a superseded one stops guarding.
+  const retired = created.decision.supersedesId ? [created.decision.supersedesId] : [];
+  const recheck = await recheckWorkItems({ citing: retired, mentioning: [created.decision] });
+  return { ...created, recheck: { ...recheck, decisionIds: retired } };
 });
 
 resolver.define('changeStatus', async ({ payload, context }) => {
@@ -127,9 +131,11 @@ resolver.define('changeStatus', async ({ payload, context }) => {
   if (!id || !action) return { ok: false, error: 'Pick a decision and an action.' };
   const result = await changeDecisionStatus(id, action, accountOf(context));
   if (!result.ok) return result;
-  // A decision that left Active no longer guards work: recheck the conflicts it caused.
+  // An approved decision starts guarding open work now; one that left Active releases its conflicts.
   const retired = action === 'approve' ? (result.decision.supersedesId ? [result.decision.supersedesId] : []) : [id];
-  return retired.length > 0 ? { ...result, recheck: { ...(await recheckCiting(retired)), decisionIds: retired } } : result;
+  const mentioning = action === 'approve' ? [result.decision] : [];
+  const recheck = await recheckWorkItems({ citing: retired, mentioning });
+  return { ...result, recheck: { ...recheck, decisionIds: retired } };
 });
 
 resolver.define('getSetup', async () => {

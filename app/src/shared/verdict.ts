@@ -1,4 +1,4 @@
-import type { Conflict, RelatedDecision, Verdict, VerdictSource, VerdictStatus } from './types';
+import type { Conflict, Decision, RelatedDecision, Verdict, VerdictSource, VerdictStatus } from './types';
 
 const ISSUE_KEY_RE = /^[A-Z][A-Z0-9_]*-[1-9]\d*$/;
 const DECISION_ID_RE = /^DEC-\d+$/;
@@ -287,6 +287,25 @@ export function sameVerdict(a: Verdict | null, b: Verdict | null): boolean {
     ids(a.related) === ids(b.related) &&
     a.dismissed.join(',') === b.dismissed.join(',')
   );
+}
+
+/**
+ * True when a stored Deep check no longer stands. Rovo judged the work item against the
+ * decisions of that moment, so the verdict expires when a decision it cites leaves Active,
+ * or when a decision that became Active or changed after the check now matches the work
+ * item (`likelyIds`, from the instant check). The text hash covers changes to the work item.
+ */
+export function deepVerdictStale(stored: Verdict | null, decisions: Decision[], likelyIds: string[]): boolean {
+  if (!stored || stored.source !== 'deep') return false;
+  const active = new Map(decisions.filter((d) => d.status === 'Active').map((d) => [d.id, d]));
+  if (stored.conflicts.some((c) => !active.has(c.decisionId))) return true;
+  const checkedAt = Date.parse(stored.checkedAt);
+  if (Number.isNaN(checkedAt)) return false;
+  const cited = new Set(stored.conflicts.map((c) => c.decisionId));
+  return likelyIds.some((id) => {
+    const decision = active.get(id);
+    return !!decision && !cited.has(id) && Date.parse(decision.updatedAt) > checkedAt;
+  });
 }
 
 /** True when an open (unresolved) verdict cites any of the given decisions. */

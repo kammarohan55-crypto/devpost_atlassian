@@ -109,6 +109,19 @@ export async function searchOpenConflicts(decisionIds: string[] = []): Promise<J
   };
 }
 
+/** Keys of the work items a JQL query finds, as the current user (so only what they can see). */
+export async function searchIssueKeys(jql: string, maxResults: number): Promise<JiraResult<string[]>> {
+  const res = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ jql, fields: ['summary'], maxResults }),
+  });
+  if (!res.ok) return { ok: false, status: res.status, error: `Jira search failed (HTTP ${res.status}).` };
+  const body = await res.json();
+  const issues: any[] = Array.isArray(body?.issues) ? body.issues : [];
+  return { ok: true, value: issues.map((issue) => String(issue.key)).filter((key) => key && key !== 'undefined') };
+}
+
 export async function isJiraAdmin(): Promise<boolean> {
   const res = await api.asUser().requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`, {
     headers: { Accept: 'application/json' },

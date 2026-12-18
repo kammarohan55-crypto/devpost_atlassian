@@ -4,11 +4,14 @@
 
 import type { Conflict, Decision, DecisionEventType, Verdict } from '../shared/types';
 import { instantCheck, likelyReason } from '../shared/matcher';
-import { hashText } from '../shared/text';
+import { mentionJql } from '../shared/jql';
+import type { RecheckSummary } from '../shared/recheck';
+import { decisionNumber, hashText } from '../shared/text';
 import {
   acknowledgeVerdict,
   citesAny,
   clearedByDeep,
+  deepVerdictStale,
   dismissInVerdict,
   nextDeepVerdict,
   nextInstantVerdict,
@@ -18,6 +21,7 @@ import {
 } from '../shared/verdict';
 import { newDecision, sampleToDecision, withEvent } from '../shared/decisionFactory';
 import { normalizeDraft } from '../shared/decisionInput';
+import { parseAgentException } from '../shared/activity';
 import { revisionDraft, type RevisionInput } from '../shared/revision';
 import { SAMPLE_DECISIONS } from '../shared/sampleData';
 import {
@@ -31,7 +35,17 @@ import {
   listDecisions,
   saveDecision,
 } from './store';
-import { readIssue, readVerdict, searchOpenConflicts, writeVerdict, type Actor, type IssueText } from './jira';
+import {
+  readIssue,
+  readVerdict,
+  searchIssueKeys,
+  searchOpenConflicts,
+  writeVerdict,
+  type Actor,
+  type IssueText,
+} from './jira';
+
+export type { RecheckSummary } from '../shared/recheck';
 
 export type Failure = { ok: false; error: string };
 const fail = (error: string): Failure => ({ ok: false, error });
@@ -54,14 +68,45 @@ async function recordEvent(
   }
 }
 
-/** Counts a decision as "flagged" the first time a work item is flagged against it. */
-async function recordNewFlags(prev: Verdict | null, next: Verdict, issueKey: string, by: string | null, note: string) {
-  if (next.status === 'clear') return;
+/**
+ * The decisions this work item is flagged against for the first time. A marker per
+ * decision and work item makes each pair count once, however often the item is rechecked.
+ */
+async function claimNewFlags(prev: Verdict | null, next: Verdict, issueKey: string): Promise<string[]> {
+  if (next.status === 'clear') return [];
   const before = new Set(prev && prev.status !== 'clear' ? prev.conflicts.map((c) => c.decisionId) : []);
   const candidates = next.conflicts.map((c) => c.decisionId).filter((id) => !before.has(id));
   const claimed = await Promise.all(candidates.map((id) => claimFlag(id, issueKey)));
-  const fresh = candidates.filter((_, i) => claimed[i]);
+  return candidates.filter((_, i) => claimed[i]);
+}
+
+/** Counts a decision as "flagged" the first time a work item is flagged against it. */
+async function recordNewFlags(prev: Verdict | null, next: Verdict, issueKey: string, by: string | null, note: string) {
+  const fresh = await claimNewFlags(prev, next, issueKey);
   if (fresh.length > 0) await recordEvent(fresh, 'flagged', { by, issueKey, note });
+}
+
+/**
+ * Records the flags found by a batch recheck with one write per decision. Rechecks run in
+ * parallel, and separate read-modify-writes of one decision would lose counts and events.
+ */
+async function recordFlagBatch(flags: Array<{ decisionId: string; issueKey: string }>): Promise<void> {
+  const byDecision = new Map<string, string[]>();
+  for (const { decisionId, issueKey } of flags) {
+    byDecision.set(decisionId, [...(byDecision.get(decisionId) ?? []), issueKey]);
+  }
+  const at = new Date().toISOString();
+  await Promise.all(
+    [...byDecision].map(async ([id, issueKeys]) => {
+      const decision = await getDecision(id);
+      if (!decision) return;
+      let next: Decision = { ...decision, stats: { ...decision.stats, flagged: decision.stats.flagged + issueKeys.length } };
+      for (const issueKey of issueKeys) {
+        next = withEvent(next, { at, type: 'flagged', by: null, issueKey, note: 'Instant check' });
+      }
+      await saveDecision(next);
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -76,10 +121,15 @@ export interface IssueCheck {
 
 /**
  * Runs the instant (keyword) check on a work item and stores the verdict when its
- * meaning changed. A Deep check result is kept while the text is unchanged and
- * every decision it cites is still Active.
+ * meaning changed. A Deep check result is kept while the text is unchanged, every
+ * decision it cites is still Active, and no newer decision matches the work item.
+ * With `deferFlags`, the caller records the new flags (see recordFlagBatch).
  */
-export async function checkIssue(issueKey: string, readAs: Actor): Promise<{ ok: true; check: IssueCheck } | Failure> {
+export async function checkIssue(
+  issueKey: string,
+  readAs: Actor,
+  options: { deferFlags?: boolean } = {},
+): Promise<{ ok: true; check: IssueCheck; newFlags: string[] } | Failure> {
   const [issue, decisions, storedRead] = await Promise.all([
     readIssue(issueKey, readAs),
     listDecisions(),
@@ -90,11 +140,9 @@ export async function checkIssue(issueKey: string, readAs: Actor): Promise<{ ok:
   if (!storedRead.ok) return fail(storedRead.error);
   const stored = storedRead.value;
 
-  const activeIds = new Set(decisions.filter((d) => d.status === 'Active').map((d) => d.id));
-  const deepIsStale = stored?.source === 'deep' && stored.conflicts.some((c) => !activeIds.has(c.decisionId));
-  const prev = stored && deepIsStale ? { ...stored, textHash: '' } : stored;
-
-  const result = instantCheck(issue.value.text, decisions, { dismissed: prev?.dismissed });
+  const result = instantCheck(issue.value.text, decisions, { dismissed: stored?.dismissed });
+  const likelyIds = result.likely.map((m) => m.decision.id);
+  const prev = stored && deepVerdictStale(stored, decisions, likelyIds) ? { ...stored, textHash: '' } : stored;
   const likely: Conflict[] = result.likely.map((m) => ({
     decisionId: m.decision.id,
     title: m.decision.title,
@@ -104,13 +152,17 @@ export async function checkIssue(issueKey: string, readAs: Actor): Promise<{ ok:
   const related = result.related.map((m) => ({ decisionId: m.decision.id, title: m.decision.title }));
   const next = nextInstantVerdict(prev, { textHash: hashText(issue.value.text), likely, related, now: new Date() });
 
+  let newFlags: string[] = [];
   if (!sameVerdict(stored, next)) {
     let written = await writeVerdict(issueKey, next, 'app');
     if (!written.ok && readAs === 'user') written = await writeVerdict(issueKey, next, 'user');
     if (!written.ok) console.warn('checkIssue: verdict not stored', issueKey, written.error);
-    await recordNewFlags(stored, next, issueKey, null, 'Instant check');
+    newFlags = await claimNewFlags(stored, next, issueKey);
+    if (!options.deferFlags && newFlags.length > 0) {
+      await recordEvent(newFlags, 'flagged', { by: null, issueKey, note: 'Instant check' });
+    }
   }
-  return { ok: true, check: { issue: issue.value, verdict: next, decisions } };
+  return { ok: true, check: { issue: issue.value, verdict: next, decisions }, newFlags };
 }
 
 /** Stores the Rovo agent's Deep check verdict. Runs with the user's permissions. */
@@ -192,6 +244,36 @@ export async function dismissForIssue(
   if (!written.ok) return fail('You need permission to edit this work item to dismiss a conflict.');
   await recordEvent([id], 'dismissed', { by: accountId, issueKey });
   return { ok: true, verdict: next };
+}
+
+/**
+ * A person goes ahead with a change that contradicts a decision, through an AI agent (a
+ * coding agent over MCP, or Rovo chat). The exception is logged on the decision with who
+ * and why, and counts in its health, so the team sees when a decision keeps being overridden.
+ */
+export async function recordAgentException(
+  raw: Record<string, unknown>,
+  accountId: string | null,
+): Promise<{ ok: true; decision: Decision } | Failure> {
+  const parsed = parseAgentException(raw);
+  if (!parsed.ok) return parsed;
+  const decision = await getDecision(parsed.decisionId);
+  if (!decision) return fail(`${parsed.decisionId} is not in the decision register.`);
+  if (decision.status !== 'Active') {
+    return fail(`${decision.id} is ${decision.status}, so it guards nothing and needs no exception.`);
+  }
+  const updated = withEvent(
+    { ...decision, stats: { ...decision.stats, acknowledged: decision.stats.acknowledged + 1 } },
+    {
+      at: new Date().toISOString(),
+      type: 'agent-exception',
+      by: accountId,
+      issueKey: parsed.workItemKey ?? undefined,
+      note: parsed.note,
+    },
+  );
+  await saveDecision(updated);
+  return { ok: true, decision: updated };
 }
 
 // ---------------------------------------------------------------------------
@@ -316,46 +398,74 @@ export async function proposeRevision(
   return created;
 }
 
-export interface RecheckSummary {
-  rechecked: number;
-  cleared: number;
-  failed: number;
-}
-
 const RECHECK_LIMIT = 20;
 const RECHECK_BATCH = 4;
 
 /**
- * After decisions leave Active (superseded or revoked), re-runs the instant check on
- * the open conflicts that cite them, so the guardrail and the open-conflicts list
- * update without anyone opening each work item. Runs with the user's permissions.
+ * Keeps stored verdicts in step with the register, so the panel status, the open-conflicts
+ * list and the workflow guardrail never wait for someone to open each work item.
+ * - `citing`: decisions that left Active or changed. Their open conflicts are rechecked
+ *   and may clear.
+ * - `mentioning`: decisions that became Active or changed. Open work items whose text
+ *   names one of their rejected alternatives or watch terms are checked, so work that
+ *   already contradicts a new decision is flagged at once.
+ * Runs with the user's permissions, on at most RECHECK_LIMIT work items.
  */
-export async function recheckCiting(decisionIds: string[]): Promise<RecheckSummary> {
-  const summary: RecheckSummary = { rechecked: 0, cleared: 0, failed: 0 };
-  if (decisionIds.length === 0) return summary;
-  const found = await searchOpenConflicts(decisionIds);
-  if (!found.ok) {
-    console.warn('recheckCiting: search failed', found.error);
-    return summary;
-  }
-  const wanted = new Set(decisionIds);
-  const keys = found.value.filter((row) => citesAny(row.verdict, wanted)).map((row) => row.key).slice(0, RECHECK_LIMIT);
+export async function recheckWorkItems(change: { citing?: string[]; mentioning?: Decision[] }): Promise<RecheckSummary> {
+  const summary: RecheckSummary = { rechecked: 0, cleared: 0, flagged: 0, flaggedIds: [], failed: 0 };
+  const citingIds = new Set(change.citing ?? []);
+  const activated = (change.mentioning ?? []).filter((d) => d.status === 'Active');
+  const activatedIds = new Set(activated.map((d) => d.id));
+  const jql = mentionJql(activated);
+  const [citingFound, mentionFound] = await Promise.all([
+    citingIds.size > 0 ? searchOpenConflicts([...citingIds]) : Promise.resolve(null),
+    jql ? searchIssueKeys(jql, RECHECK_LIMIT) : Promise.resolve(null),
+  ]);
+  if (citingFound && !citingFound.ok) console.warn('recheckWorkItems: open-conflict search failed', citingFound.error);
+  if (mentionFound && !mentionFound.ok) console.warn('recheckWorkItems: text search failed', mentionFound.error);
+
+  const citingKeys = citingFound?.ok
+    ? citingFound.value.filter((row) => citesAny(row.verdict, citingIds)).map((row) => row.key)
+    : [];
+  const citingSet = new Set(citingKeys);
+  const mentionKeys = mentionFound?.ok ? mentionFound.value.filter((key) => !citingSet.has(key)) : [];
+  const keys = [...citingKeys, ...mentionKeys].slice(0, RECHECK_LIMIT);
+
+  const flags: Array<{ decisionId: string; issueKey: string }> = [];
+  const flaggedIds = new Set<string>();
   for (let i = 0; i < keys.length; i += RECHECK_BATCH) {
-    const results = await Promise.all(
-      keys.slice(i, i + RECHECK_BATCH).map((key) => checkIssue(key, 'user').catch(() => null)),
-    );
-    for (const result of results) {
+    const batch = keys.slice(i, i + RECHECK_BATCH);
+    const results = await Promise.all(batch.map((key) => checkIssue(key, 'user', { deferFlags: true }).catch(() => null)));
+    results.forEach((result, j) => {
+      const key = batch[j];
       if (!result || !result.ok) {
         summary.failed += 1;
-        continue;
+        return;
       }
-      summary.rechecked += 1;
-      if (result.check.verdict.open !== 'yes') summary.cleared += 1;
-    }
+      flags.push(...result.newFlags.map((decisionId) => ({ decisionId, issueKey: key })));
+      const verdict = result.check.verdict;
+      if (citingSet.has(key)) {
+        summary.rechecked += 1;
+        if (verdict.open !== 'yes') summary.cleared += 1;
+        return;
+      }
+      const against = verdict.open === 'yes' ? verdict.conflicts.filter((c) => activatedIds.has(c.decisionId)) : [];
+      if (against.length > 0) {
+        summary.flagged += 1;
+        for (const c of against) flaggedIds.add(c.decisionId);
+      }
+    });
   }
+  await recordFlagBatch(flags);
+  summary.flaggedIds = [...flaggedIds].sort((a, b) => decisionNumber(a) - decisionNumber(b));
   return summary;
 }
 
+/**
+ * Loads the fictional Acme Payments register. Unlike a real decision, it does not scan
+ * existing work: sample decisions must never flag (or, with the guardrail, block) a
+ * team's real work items. The sample work items are checked when Setup creates them.
+ */
 export async function loadSampleData(accountId: string | null): Promise<{ ok: true; count: number } | Failure> {
   const existing = await listDecisions();
   if (existing.length > 0) {
@@ -373,7 +483,7 @@ async function deleteDecisions(decisions: Decision[]): Promise<Removal> {
   for (const decision of decisions) {
     await Promise.all([deleteDecision(decision.id), deleteFlagMarkers(decision.id)]);
   }
-  const recheck = await recheckCiting(decisions.map((d) => d.id));
+  const recheck = await recheckWorkItems({ citing: decisions.map((d) => d.id) });
   return { ok: true, count: decisions.length, recheck };
 }
 

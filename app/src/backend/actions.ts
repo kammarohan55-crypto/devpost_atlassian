@@ -13,7 +13,8 @@ import { searchDecisions } from '../shared/matcher';
 import { toSummary } from '../shared/decisionFactory';
 import { adfToText } from '../shared/adf';
 import { listDecisions, getDecision } from './store';
-import { checkIssue, createDecision, saveDeepVerdict } from './service';
+import { EXCEPTIONS_TO_REVISIT } from '../shared/health';
+import { checkIssue, createDecision, recordAgentException, saveDeepVerdict } from './service';
 
 interface ActionPayload {
   [input: string]: unknown;
@@ -64,7 +65,8 @@ function changeGuidance(verdict: string): string {
     return (
       'STOP: this change likely contradicts a team decision. Do not write code for it yet. Tell the user which decision ' +
       '(id and title) it contradicts and why the team decided it (rationale). Continue only if the user explicitly accepts ' +
-      'the exception. If the decision itself should change, offer to call propose-decision with supersedesId set to that id.'
+      'the exception: then call record-exception with the decision id, the change and the user\'s reason before writing code. ' +
+      'If the decision itself should change, offer to call propose-decision with supersedesId set to that id.'
     );
   }
   if (verdict === 'RELATED') {
@@ -164,6 +166,32 @@ export async function proposeDecisionAction(payload: ActionPayload, context: unk
     status: d.status,
     supersedesId: d.supersedesId,
     message: `${d.id} is waiting in Jira: Apps > Precedent > Review inbox. It guards nothing until a person approves it.`,
+  };
+}
+
+/**
+ * CREATE `record-exception`: the user chose to go ahead with a change that contradicts a
+ * decision. Logs it on the decision (who, what, why) so the override is visible in Jira.
+ */
+export async function recordExceptionAction(payload: ActionPayload, context: unknown) {
+  const result = await recordAgentException(
+    { decisionId: payload.decisionId, change: payload.change, reason: payload.reason, workItemKey: payload.workItemKey },
+    accountIdFrom(context),
+  );
+  if (!result.ok) return { recorded: false, error: result.error };
+  const d = result.decision;
+  const count = d.stats.acknowledged;
+  const revisit =
+    count >= EXCEPTIONS_TO_REVISIT
+      ? ` ${d.id} now has ${count} exceptions, so Precedent asks the team whether it is still the right call.`
+      : '';
+  return {
+    recorded: true,
+    decisionId: d.id,
+    title: d.title,
+    exceptionsGranted: count,
+    message: `Logged on ${d.id} with who and why. The team sees it in Jira: Apps > Precedent.${revisit}`,
+    guidance: `Go ahead with the change. Mention "Exception to ${d.id}" and the reason in the commit message or pull request, so reviewers see it.`,
   };
 }
 
