@@ -276,6 +276,7 @@ const App = () => {
   const { verdict, decisions, issueKey } = state;
   const byId = new Map(decisions.map((d) => [d.id, d]));
   const open = verdict.open === 'yes';
+  const related = verdict.related.filter((r) => !verdict.dismissed.includes(r.decisionId));
   const deepCheck = () => {
     setMessage(null);
     setWaitingSince(verdict.checkedAt);
@@ -394,12 +395,26 @@ const App = () => {
         </Text>
       ) : null}
 
-      {verdict.related.length > 0 ? (
+      {verdict.dismissed.length > 0 ? (
+        <Stack space="space.050">
+          <Text size="small" weight="medium">
+            Marked not a conflict
+          </Text>
+          {verdict.dismissed.map((id) => (
+            <Text key={id} size="small">{`${id} · ${byId.get(id)?.title ?? ''}`}</Text>
+          ))}
+          <Text size="small" color="color.text.subtle">
+            Recorded in each decision's history and counted as a false alarm.
+          </Text>
+        </Stack>
+      ) : null}
+
+      {related.length > 0 ? (
         <Stack space="space.050">
           <Text size="small" weight="medium">
             Related decisions
           </Text>
-          {verdict.related.map((r) => (
+          {related.map((r) => (
             <Text key={r.decisionId} size="small">{`${r.decisionId} · ${r.title}`}</Text>
           ))}
         </Stack>

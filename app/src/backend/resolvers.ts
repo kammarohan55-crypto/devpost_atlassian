@@ -50,7 +50,7 @@ resolver.define('getIssueStatus', async ({ context }) => {
   const [checked, deepRequestedAt] = await Promise.all([checkIssue(issueKey, 'user'), getDeepRequest(issueKey)]);
   if (!checked.ok) return checked;
   const { verdict, decisions } = checked.check;
-  const wanted = new Set([...verdict.conflicts, ...verdict.related].map((c) => c.decisionId));
+  const wanted = new Set([...[...verdict.conflicts, ...verdict.related].map((c) => c.decisionId), ...verdict.dismissed]);
   return {
     ok: true,
     issueKey,
