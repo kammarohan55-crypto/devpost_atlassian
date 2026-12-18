@@ -31,9 +31,17 @@ describe('recheckText', () => {
       ' 1 open work item already contradicts DEC-5, DEC-7 and is now flagged.',
     );
   });
+  it('says when rechecked work still conflicts', () => {
+    expect(recheckText(summary({ rechecked: 1, cleared: 0, decisionIds: ['DEC-7'] }))).toBe(
+      ' Rechecked 1 work item flagged against DEC-7: it still conflicts.',
+    );
+    expect(recheckText(summary({ rechecked: 2, cleared: 0, decisionIds: ['DEC-7'] }))).toBe(
+      ' Rechecked 2 work items flagged against DEC-7: they still conflict.',
+    );
+  });
   it('reports both, then work items it could not check', () => {
     expect(recheckText(summary({ rechecked: 1, cleared: 0, flagged: 1, flaggedIds: ['DEC-12'], failed: 1, decisionIds: ['DEC-7'] }))).toBe(
-      ' Rechecked 1 work item flagged against DEC-7: 0 no longer conflict.' +
+      ' Rechecked 1 work item flagged against DEC-7: it still conflicts.' +
         ' 1 open work item already contradicts DEC-12 and is now flagged.' +
         ' 1 work item could not be checked.',
     );

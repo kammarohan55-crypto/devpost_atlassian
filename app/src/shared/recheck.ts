@@ -27,7 +27,13 @@ export function recheckText(recheck: RecheckSummary | null | undefined, subject?
   let text = '';
   if (rechecked > 0) {
     const against = subject ?? (recheck.decisionIds && recheck.decisionIds.length > 0 ? recheck.decisionIds.join(', ') : 'it');
-    text += ` Rechecked ${plural(rechecked, 'work item')} flagged against ${against}: ${cleared} no longer conflict${cleared === 1 ? 's' : ''}.`;
+    const outcome =
+      cleared > 0
+        ? `${cleared} no longer conflict${cleared === 1 ? 's' : ''}`
+        : rechecked === 1
+          ? 'it still conflicts'
+          : 'they still conflict';
+    text += ` Rechecked ${plural(rechecked, 'work item')} flagged against ${against}: ${outcome}.`;
   }
   if (flagged > 0) {
     const ids = recheck.flaggedIds && recheck.flaggedIds.length > 0 ? recheck.flaggedIds.join(', ') : 'it';
