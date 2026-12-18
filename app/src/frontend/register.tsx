@@ -117,7 +117,7 @@ const SetupPanel = (props: {
     }
   };
 
-  const command = `claude mcp add --transport http precedent ${setup.mcpUrl}`;
+  const command = `claude mcp add --transport http precedent ${setup.mcpUrl}\nclaude mcp login precedent`;
 
   return (
     <Stack space="space.200">
@@ -158,20 +158,30 @@ const SetupPanel = (props: {
           Create two sample work items: one that contradicts DEC-7 and one false alarm that a Deep check clears. Or write
           any work item that mentions MongoDB, GraphQL or a manual deploy.
         </Text>
-        <Inline space="space.100" alignBlock="center" shouldWrap>
-          <Box xcss={selectStyle}>
-            <Select
-              inputId="precedent-project"
-              placeholder="Pick a project"
-              options={setup.projects.map((p) => ({ label: `${p.name} (${p.key})`, value: p.key }))}
-              value={project}
-              onChange={(option: { label: string; value: string } | null) => setProject(option)}
-            />
-          </Box>
-          <Button appearance="primary" isDisabled={!project || creating || setup.decisionCount === 0} onClick={() => void createSamples()}>
-            Create sample work items
-          </Button>
-        </Inline>
+        {setup.projects.length === 0 ? (
+          // A brand-new site can have no project yet; say what to do instead of showing an empty picker.
+          <SectionMessage appearance="warning" title="Create a project first">
+            <Text>
+              There is no project you can create work items in yet. <Link href="/jira/projects">Open Projects</Link>,
+              create one, then reload this page.
+            </Text>
+          </SectionMessage>
+        ) : (
+          <Inline space="space.100" alignBlock="center" shouldWrap>
+            <Box xcss={selectStyle}>
+              <Select
+                inputId="precedent-project"
+                placeholder="Pick a project"
+                options={setup.projects.map((p) => ({ label: `${p.name} (${p.key})`, value: p.key }))}
+                value={project}
+                onChange={(option: { label: string; value: string } | null) => setProject(option)}
+              />
+            </Box>
+            <Button appearance="primary" isDisabled={!project || creating || setup.decisionCount === 0} onClick={() => void createSamples()}>
+              Create sample work items
+            </Button>
+          </Inline>
+        )}
         {created.length > 0 ? (
           <Inline space="space.100">
             {created.map((key) => (
@@ -212,14 +222,14 @@ const SetupPanel = (props: {
 
       <Step title="5. Connect AI coding agents (MCP)">
         <Text>
-          Claude Code, Cursor and other MCP clients can check a planned change against your decisions before they write
-          code, and propose new decisions for your review.
+          Claude Code, Cursor and other MCP clients check a planned change against your decisions before they write code,
+          log an exception when you decide to go ahead anyway, and propose new decisions for your review.
         </Text>
         <Text size="small">
           a. A site admin turns on Precedent's tools: admin.atlassian.com → Apps → Sites → your site → Connected apps →
-          Precedent → Tools.
+          Precedent → View app details → Tools → Enable tools.
         </Text>
-        <Text size="small">b. Add the server to your client, then sign in when it asks (in Claude Code, run /mcp):</Text>
+        <Text size="small">b. Add the server to your client and sign in. In Claude Code:</Text>
         <CodeBlock language="bash" text={command} />
         <Text size="small">
           c. Give your agent the skill file so it checks before architectural changes:{' '}

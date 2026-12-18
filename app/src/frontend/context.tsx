@@ -292,7 +292,7 @@ const App = () => {
       })
       .catch(() => {
         setWaitingSince(null);
-        setMessage(`Rovo chat could not open here. Open Rovo from the top bar and ask: "Deep check ${issueKey}".`);
+        setMessage(`Rovo chat could not open here. Open Ask Rovo in the top bar, pick Precedent and ask: "Deep check ${issueKey}".`);
       });
   };
 
@@ -367,12 +367,18 @@ const App = () => {
       ) : null}
 
       {waitingSince !== null ? (
-        <Inline space="space.100" alignBlock="center">
-          <Spinner size="small" label="Waiting for Rovo" />
+        <Stack space="space.050">
+          <Inline space="space.100" alignBlock="center">
+            <Spinner size="small" label="Waiting for Rovo" />
+            <Text size="small" color="color.text.subtle">
+              Waiting for Rovo. Confirm the verdict when Rovo asks, and this panel updates by itself.
+            </Text>
+          </Inline>
+          {/* rovo.open doesn't reject when a narrow window keeps the chat closed, so always say how to get there. */}
           <Text size="small" color="color.text.subtle">
-            Waiting for Rovo's verdict. This panel updates when the agent saves it.
+            {`Rovo chat didn't open? Widen the window, or open Ask Rovo in the top bar, pick Precedent and ask: "Deep check ${issueKey}".`}
           </Text>
-        </Inline>
+        </Stack>
       ) : null}
 
       <Inline space="space.100" shouldWrap>
