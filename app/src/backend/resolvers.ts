@@ -76,8 +76,9 @@ resolver.define('requestDeepCheck', async ({ context }) => {
 resolver.define('getVerdictStamp', async ({ context }) => {
   const issueKey = issueKeyOf(context);
   if (!issueKey) return NOT_ON_ISSUE;
-  const verdict = await readVerdict(issueKey, 'user');
-  return { ok: true, source: verdict?.source ?? null, checkedAt: verdict?.checkedAt ?? null };
+  const read = await readVerdict(issueKey, 'user');
+  if (!read.ok) return read;
+  return { ok: true, source: read.value?.source ?? null, checkedAt: read.value?.checkedAt ?? null };
 });
 
 resolver.define('acknowledge', async ({ payload, context }) => {
@@ -109,7 +110,11 @@ resolver.define('listDecisions', async () => ({ ok: true, decisions: await listD
 resolver.define('saveDecision', async ({ payload, context }) => {
   const fields = (payload?.fields ?? {}) as Record<string, unknown>;
   const id = normaliseDecisionId(payload?.id);
-  if (id) return updateDecision(id, fields, accountOf(context));
+  if (id) {
+    // Edited terms can clear work items this decision flagged, so recheck them now.
+    const updated = await updateDecision(id, fields, accountOf(context));
+    return updated.ok ? { ...updated, recheck: { ...(await recheckCiting([id])), decisionIds: [id] } } : updated;
+  }
   const created = await createDecision(fields, { accountId: accountOf(context), origin: 'human', status: 'Active' });
   if (!created.ok || !created.decision.supersedesId) return created;
   const retired = [created.decision.supersedesId];

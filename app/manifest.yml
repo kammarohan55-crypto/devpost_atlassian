@@ -328,7 +328,9 @@ resources:
 app:
   runtime:
     name: nodejs24.x
-    memoryMB: 256
+    # More memory also buys more CPU, which shortens cold starts (most clicks on a quiet
+    # site hit a cold function). Usage stays far inside Forge's free monthly allowance.
+    memoryMB: 1024
     architecture: arm64
   id: ari:cloud:ecosystem::app/10c81e9c-6e01-4e2a-a3e2-507001711913
 permissions:

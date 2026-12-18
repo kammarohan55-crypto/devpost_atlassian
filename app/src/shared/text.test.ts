@@ -14,6 +14,12 @@ describe('findTerm', () => {
     expect(findTerm('run kubectl-apply by hand', ['kubectl apply'])).toBe('kubectl apply');
     expect(findTerm('a mongodb replica set', ['Mongo DB'])).toBe('Mongo DB');
   });
+  it('keeps the symbols of short terms such as C++ and C#', () => {
+    expect(findTerm('Fall back to plan C for the rollout', ['C++', 'C#'])).toBeNull();
+    expect(findTerm('Rewrite the parser in C++', ['C++'])).toBe('C++');
+    expect(findTerm('a C# worker service', ['C#'])).toBe('C#');
+    expect(findTerm('Rewrite the parser in C', ['C++'])).toBeNull();
+  });
   it('returns the first matching term', () => {
     expect(findTerm('GraphQL gateway', ['gRPC', 'GraphQL'])).toBe('GraphQL');
   });

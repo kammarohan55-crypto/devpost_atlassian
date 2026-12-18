@@ -289,12 +289,12 @@ export function sameVerdict(a: Verdict | null, b: Verdict | null): boolean {
   );
 }
 
-/** How long the panel waits for the agent after someone starts a Deep check. */
 /** True when an open (unresolved) verdict cites any of the given decisions. */
 export function citesAny(verdict: Verdict | null, decisionIds: ReadonlySet<string>): boolean {
   return !!verdict && verdict.open === 'yes' && verdict.conflicts.some((c) => decisionIds.has(c.decisionId));
 }
 
+/** How long the panel waits for the agent after someone starts a Deep check. */
 export const DEEP_WAIT_MS = 3 * 60 * 1000;
 
 /**

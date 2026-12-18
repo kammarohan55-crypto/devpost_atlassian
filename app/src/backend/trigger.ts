@@ -42,7 +42,9 @@ export async function contextStatus(payload: { extension?: { issue?: { key?: str
   const issueKey = payload?.extension?.issue?.key;
   if (!issueKey) return { status: statusFor(null) };
   try {
-    let verdict = await readVerdict(issueKey, 'app');
+    const read = await readVerdict(issueKey, 'app');
+    if (!read.ok) return { status: statusFor(null) };
+    let verdict = read.value;
     if (!verdict) {
       const checked = await checkIssue(issueKey, 'app');
       verdict = checked.ok ? checked.check.verdict : null;

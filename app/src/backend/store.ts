@@ -68,6 +68,33 @@ export async function insertSampleDecisions(decisions: Decision[]): Promise<void
   await kvs.set(COUNTER_KEY, Math.max(current, highest + 1));
 }
 
+// One marker per decision and work item, so a work item counts once in a decision's
+// "flagged" health even when the trigger, the panel and the lozenge check it at the same time.
+const FLAG_PREFIX = 'flagged:';
+
+/** True the first time this work item is flagged against this decision. */
+export async function claimFlag(decisionId: string, issueKey: string): Promise<boolean> {
+  try {
+    await kvs.set(`${FLAG_PREFIX}${decisionId}:${issueKey}`, true, { keyPolicy: 'FAIL_IF_EXISTS' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Deletes a decision's flag markers, so a later decision with the same id starts at zero. */
+export async function deleteFlagMarkers(decisionId: string): Promise<void> {
+  const prefix = `${FLAG_PREFIX}${decisionId}:`;
+  let cursor: string | undefined;
+  do {
+    let query = kvs.query().where('key', WhereConditions.beginsWith(prefix)).limit(100);
+    if (cursor) query = query.cursor(cursor);
+    const page = await query.getMany<unknown>();
+    await Promise.all(page.results.map((r) => kvs.delete(r.key)));
+    cursor = page.nextCursor;
+  } while (cursor);
+}
+
 // A short-lived marker that someone started a Deep check on a work item. The panel
 // reads it after Jira reloads the panel, and the Deep check clears it on save.
 const DEEP_REQUEST_PREFIX = 'deep-request:';

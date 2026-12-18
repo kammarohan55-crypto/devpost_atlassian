@@ -24,8 +24,13 @@ function escapeRegExp(value: string): string {
 }
 
 function termPattern(term: string): RegExp | null {
-  const parts = normalize(term).split(/[^a-z0-9]+/).filter(Boolean);
+  const literal = normalize(term).trim();
+  const parts = literal.split(/[^a-z0-9]+/).filter(Boolean);
   if (parts.length === 0) return null;
+  // "C++" or "C#" would shrink to the letter "c" and match "plan C": keep such terms literal.
+  if (parts.every((p) => p.length < 2) && /[^a-z0-9\s]/.test(literal)) {
+    return new RegExp(`(^|[^a-z0-9])${escapeRegExp(literal)}(?![a-z0-9+#])`);
+  }
   // "mongo db", "mongo-db" and "mongodb" all match the term "Mongo DB".
   const body = parts.map(escapeRegExp).join('[^a-z0-9]*');
   return new RegExp(`(^|[^a-z0-9])${body}($|[^a-z0-9])`);

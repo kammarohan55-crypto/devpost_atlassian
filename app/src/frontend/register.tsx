@@ -109,6 +109,8 @@ const SetupPanel = (props: {
           text: `Created ${keys.join(' and ')}. Open them to see the Precedent panel on the work item.`,
         });
       } else props.onFlash({ appearance: 'error', text: result.error });
+    } catch {
+      props.onFlash({ appearance: 'error', text: 'Could not create the sample work items. Try again.' });
     } finally {
       setCreating(false);
     }
@@ -270,6 +272,8 @@ const App = () => {
   const [flash, setFlash] = useState<Flash | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+
   const loadDecisions = useCallback(async () => {
     const result = (await invoke('listDecisions')) as { ok: true; decisions: Decision[] };
     setDecisions(result.decisions ?? []);
@@ -279,10 +283,19 @@ const App = () => {
     setSetup((await invoke('getSetup')) as Setup);
   }, []);
 
-  useEffect(() => {
-    void loadDecisions();
-    void loadSetup();
+  // First load. A failure (for example a timeout) shows a retry instead of a spinner forever.
+  const loadAll = useCallback(async () => {
+    setLoadFailed(false);
+    try {
+      await Promise.all([loadDecisions(), loadSetup()]);
+    } catch {
+      setLoadFailed(true);
+    }
   }, [loadDecisions, loadSetup]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
 
   // `success` is the flash text, or builds it from the result (for counts).
   const act = async (call: () => Promise<unknown>, success: string | ((result: Record<string, unknown>) => string)) => {
@@ -325,7 +338,7 @@ const App = () => {
       kind === 'supersede'
         ? `${decision.id} now replaces ${decision.supersedesId}.${recheckText(recheck)}`
         : kind === 'edit'
-          ? `Saved ${decision.id}.`
+          ? `Saved ${decision.id}.${recheckText(recheck)}`
           : `Recorded ${decision.id}. New work items are checked against it.`;
     setFlash({ appearance: 'success', text });
     setTab(0);
@@ -353,6 +366,15 @@ const App = () => {
       {flash ? (
         <SectionMessage appearance={flash.appearance === 'error' ? 'error' : 'success'}>
           <Text>{flash.text}</Text>
+        </SectionMessage>
+      ) : null}
+
+      {loadFailed ? (
+        <SectionMessage appearance="error" title="Precedent could not load">
+          <Stack space="space.100">
+            <Text>The first request can be slow right after an install or an update.</Text>
+            <Button onClick={() => void loadAll()}>Try again</Button>
+          </Stack>
         </SectionMessage>
       ) : null}
 

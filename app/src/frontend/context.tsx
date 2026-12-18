@@ -207,6 +207,9 @@ const App = () => {
       if (!result.ok) setMessage(result.error);
       else await load();
       return result.ok;
+    } catch {
+      setMessage('Something went wrong. Try again.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -268,7 +271,10 @@ const App = () => {
   if (!state.ok) {
     return (
       <SectionMessage appearance="error">
-        <Text>{state.error}</Text>
+        <Stack space="space.100">
+          <Text>{state.error}</Text>
+          <Button onClick={() => void load()}>Try again</Button>
+        </Stack>
       </SectionMessage>
     );
   }

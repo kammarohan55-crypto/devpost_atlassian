@@ -21,8 +21,10 @@ import { normalizeDraft } from '../shared/decisionInput';
 import { revisionDraft, type RevisionInput } from '../shared/revision';
 import { SAMPLE_DECISIONS } from '../shared/sampleData';
 import {
+  claimFlag,
   clearDeepRequest,
   deleteDecision,
+  deleteFlagMarkers,
   getDecision,
   insertDecision,
   insertSampleDecisions,
@@ -56,7 +58,9 @@ async function recordEvent(
 async function recordNewFlags(prev: Verdict | null, next: Verdict, issueKey: string, by: string | null, note: string) {
   if (next.status === 'clear') return;
   const before = new Set(prev && prev.status !== 'clear' ? prev.conflicts.map((c) => c.decisionId) : []);
-  const fresh = next.conflicts.map((c) => c.decisionId).filter((id) => !before.has(id));
+  const candidates = next.conflicts.map((c) => c.decisionId).filter((id) => !before.has(id));
+  const claimed = await Promise.all(candidates.map((id) => claimFlag(id, issueKey)));
+  const fresh = candidates.filter((_, i) => claimed[i]);
   if (fresh.length > 0) await recordEvent(fresh, 'flagged', { by, issueKey, note });
 }
 
@@ -76,9 +80,15 @@ export interface IssueCheck {
  * every decision it cites is still Active.
  */
 export async function checkIssue(issueKey: string, readAs: Actor): Promise<{ ok: true; check: IssueCheck } | Failure> {
-  const issue = await readIssue(issueKey, readAs);
+  const [issue, decisions, storedRead] = await Promise.all([
+    readIssue(issueKey, readAs),
+    listDecisions(),
+    readVerdict(issueKey, readAs),
+  ]);
   if (!issue.ok) return fail(issue.error);
-  const [decisions, stored] = await Promise.all([listDecisions(), readVerdict(issueKey, readAs)]);
+  // Never overwrite a verdict we could not read: it may hold an exception or a Deep check.
+  if (!storedRead.ok) return fail(storedRead.error);
+  const stored = storedRead.value;
 
   const activeIds = new Set(decisions.filter((d) => d.status === 'Active').map((d) => d.id));
   const deepIsStale = stored?.source === 'deep' && stored.conflicts.some((c) => !activeIds.has(c.decisionId));
@@ -109,16 +119,20 @@ export async function saveDeepVerdict(
   input: { status: unknown; conflicts?: unknown; summary?: unknown },
   accountId: string | null,
 ): Promise<{ ok: true; verdict: Verdict } | Failure> {
-  const issue = await readIssue(issueKey, 'user');
+  const [issue, decisions, prevRead] = await Promise.all([
+    readIssue(issueKey, 'user'),
+    listDecisions(),
+    readVerdict(issueKey, 'user'),
+  ]);
   if (!issue.ok) return fail(`${issue.error} The user may not have access.`);
-  const decisions = await listDecisions();
+  if (!prevRead.ok) return fail(`${prevRead.error} Try again in a moment.`);
+  const prev = prevRead.value;
   const active = new Set(decisions.filter((d) => d.status === 'Active').map((d) => d.id));
   const parsed = parseDeepInput(input, active);
   if (!parsed.ok) return parsed;
 
   const titles = new Map(decisions.map((d) => [d.id, d.title]));
   const conflicts = parsed.conflicts.map((c) => ({ ...c, title: titles.get(c.decisionId) }));
-  const prev = await readVerdict(issueKey, 'user');
   const next = nextDeepVerdict(prev, {
     status: parsed.status,
     conflicts,
@@ -146,7 +160,9 @@ export async function acknowledgeIssue(
 ): Promise<{ ok: true; verdict: Verdict } | Failure> {
   const why = typeof reason === 'string' ? reason.trim() : '';
   if (why.length < 3) return fail('Say why this exception is fine (at least a few words).');
-  const prev = await readVerdict(issueKey, 'user');
+  const read = await readVerdict(issueKey, 'user');
+  if (!read.ok) return fail(`${read.error} Try again in a moment.`);
+  const prev = read.value;
   if (!prev || prev.open !== 'yes') return fail('There is no open conflict on this work item.');
   const next = acknowledgeVerdict(prev, { by: accountId, reason: why, now: new Date() });
   const written = await writeVerdict(issueKey, next, 'user');
@@ -167,7 +183,9 @@ export async function dismissForIssue(
 ): Promise<{ ok: true; verdict: Verdict } | Failure> {
   const id = normaliseDecisionId(decisionId);
   if (!id) return fail('Pick a decision to dismiss.');
-  const prev = await readVerdict(issueKey, 'user');
+  const read = await readVerdict(issueKey, 'user');
+  if (!read.ok) return fail(`${read.error} Try again in a moment.`);
+  const prev = read.value;
   if (!prev || !prev.conflicts.some((c) => c.decisionId === id)) return fail(`${id} is not flagged on this work item.`);
   const next = dismissInVerdict(prev, id);
   const written = await writeVerdict(issueKey, next, 'user');
@@ -315,7 +333,7 @@ const RECHECK_BATCH = 4;
 export async function recheckCiting(decisionIds: string[]): Promise<RecheckSummary> {
   const summary: RecheckSummary = { rechecked: 0, cleared: 0, failed: 0 };
   if (decisionIds.length === 0) return summary;
-  const found = await searchOpenConflicts();
+  const found = await searchOpenConflicts(decisionIds);
   if (!found.ok) {
     console.warn('recheckCiting: search failed', found.error);
     return summary;
@@ -352,7 +370,9 @@ type Removal = { ok: true; count: number; recheck: RecheckSummary };
 
 /** Deletes decisions, then rechecks the open conflicts that cited them so no work item stays blocked. */
 async function deleteDecisions(decisions: Decision[]): Promise<Removal> {
-  for (const decision of decisions) await deleteDecision(decision.id);
+  for (const decision of decisions) {
+    await Promise.all([deleteDecision(decision.id), deleteFlagMarkers(decision.id)]);
+  }
   const recheck = await recheckCiting(decisions.map((d) => d.id));
   return { ok: true, count: decisions.length, recheck };
 }
@@ -362,9 +382,9 @@ export async function removeSampleData(): Promise<Removal> {
 }
 
 /**
- * Start over: deletes every decision, for example after a trial or a demo. Numbering
- * continues (no id is reused), so an old work item never points at a different decision.
- * The resolver allows Jira admins only.
+ * Start over: deletes every decision, for example after a trial or a demo. New decisions
+ * continue the numbering. Only the sample register reuses its fixed ids (DEC-1 to DEC-10),
+ * so the demo always reads the same. The resolver allows Jira admins only.
  */
 export async function resetRegister(): Promise<Removal> {
   return deleteDecisions(await listDecisions());

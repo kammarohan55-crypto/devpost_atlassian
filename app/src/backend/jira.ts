@@ -40,14 +40,22 @@ export async function readIssue(issueKey: string, actor: Actor): Promise<JiraRes
   };
 }
 
-export async function readVerdict(issueKey: string, actor: Actor): Promise<Verdict | null> {
+/**
+ * The stored verdict, or null when the work item has none (HTTP 404). Any other failure,
+ * such as a rate limit, is an error: treating it as "no verdict" would overwrite an
+ * accepted exception or a Deep check result.
+ */
+export async function readVerdict(issueKey: string, actor: Actor): Promise<JiraResult<Verdict | null>> {
   const res = await client(actor).requestJira(
     route`/rest/api/3/issue/${issueKey}/properties/${VERDICT_PROPERTY_KEY}`,
     { headers: { Accept: 'application/json' } },
   );
-  if (!res.ok) return null;
+  if (res.status === 404) return { ok: true, value: null };
+  if (!res.ok) {
+    return { ok: false, status: res.status, error: `Could not read the stored check on ${issueKey} (HTTP ${res.status}).` };
+  }
   const body = await res.json();
-  return coerceVerdict(body?.value);
+  return { ok: true, value: coerceVerdict(body?.value) };
 }
 
 export async function writeVerdict(issueKey: string, verdict: Verdict, actor: Actor): Promise<JiraResult<null>> {
@@ -68,13 +76,20 @@ export interface ConflictRow {
   verdict: Verdict | null;
 }
 
-/** Work items with an unresolved conflict, through the JQL index on the verdict property. */
-export async function searchOpenConflicts(): Promise<JiraResult<ConflictRow[]>> {
+/**
+ * Work items with an unresolved conflict, through the JQL index on the verdict property.
+ * With decision ids, only the items that cite one of them (decisionIdsText holds "DEC7 DEC3").
+ */
+export async function searchOpenConflicts(decisionIds: string[] = []): Promise<JiraResult<ConflictRow[]>> {
+  const terms = decisionIds
+    .filter((id) => /^DEC-\d+$/.test(id))
+    .map((id) => `issue.property[${VERDICT_PROPERTY_KEY}].decisionIdsText ~ "${id.replace('-', '')}"`);
+  const citing = terms.length > 0 ? ` AND (${terms.join(' OR ')})` : '';
   const res = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
     method: 'POST',
     headers: JSON_HEADERS,
     body: JSON.stringify({
-      jql: `issue.property[${VERDICT_PROPERTY_KEY}].open = "yes" ORDER BY updated DESC`,
+      jql: `issue.property[${VERDICT_PROPERTY_KEY}].open = "yes"${citing} ORDER BY updated DESC`,
       fields: ['summary', 'status'],
       properties: [VERDICT_PROPERTY_KEY],
       maxResults: 50,

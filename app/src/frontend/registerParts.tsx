@@ -145,9 +145,13 @@ export const DecisionForm = (props: {
     setError(null);
     const fields = { ...values, supersedesId: mode.kind === 'supersede' ? mode.decision.id : undefined };
     const id = mode.kind === 'edit' ? mode.decision.id : undefined;
-    const result = (await invoke('saveDecision', { id, fields })) as SaveResult;
-    if (result.ok) props.onSaved(result.decision, mode.kind, result.recheck);
-    else setError(result.error);
+    try {
+      const result = (await invoke('saveDecision', { id, fields })) as SaveResult;
+      if (result.ok) props.onSaved(result.decision, mode.kind, result.recheck);
+      else setError(result.error);
+    } catch {
+      setError('Could not save the decision. Try again.');
+    }
   };
 
   const heading =
