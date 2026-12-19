@@ -7,6 +7,12 @@
 CODEGEIST_2026_CONTEXT.md
 notes/
 
+# Local coding-agent guides and tool state
+/CLAUDE.md
+/AGENTS.md
+.codex/
+.claude/settings.local.json
+
 # Dependencies and build output
 node_modules/
 dist/
