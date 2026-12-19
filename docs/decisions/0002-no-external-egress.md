@@ -1,4 +1,4 @@
-# 2. No external egress: all data stays on Atlassian
+# 2. No external fetches from the Forge app
 
 - **Status:** Accepted
 - **Date:** 2026-11-08
@@ -6,14 +6,16 @@
 
 ## Decision
 
-Precedent declares no `external.fetch` permissions, no remotes and no web triggers. Decisions,
-verdicts and work item text never leave Atlassian.
+Precedent declares no `external.fetch` permissions, remotes or web triggers. It stores decisions
+in Forge KVS and verdicts in Jira. When an admin enables an external MCP client and a user
+authorizes it, that client can receive tool results, including decision data and work item text.
 
 ## Why
 
-- Teams can install it without a data-processing review: it qualifies for *Runs on Atlassian*.
-- Every call runs inside Forge with the user's own Jira permissions, so there is no second
-  permission model to keep in sync.
+- The app can check work without sending it to a remote backend.
+- User-facing Jira reads use the person's Jira access. Background checks and instant verdict
+  writes can run as the app. The installation shares a register. See [Privacy](../../PRIVACY.md)
+  for what register users and connected clients can see.
 
 ## Rejected alternatives
 

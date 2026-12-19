@@ -1,4 +1,4 @@
-# 4. The instant check is deterministic; AI is the precise second layer
+# 4. Deterministic instant checks with optional Rovo review
 
 - **Status:** Accepted
 - **Date:** 2026-11-10
@@ -6,16 +6,16 @@
 
 ## Decision
 
-Every work item gets an instant check with no AI: it is a *likely conflict* when it names a
-rejected alternative or a watch term of an Active decision. The Rovo agent's Deep check then
-confirms or clears the flag.
+The instant check flags a *likely conflict* when a work item names a rejected alternative
+or watch term of an active decision. It runs on creation, edits and panel checks.
+On sites with Rovo, a user can request a Deep check to confirm or clear the flag.
 
 ## Why
 
-- It works on every site, including sites without Rovo, and costs nothing per check.
-- It is explainable: the panel says which word matched which decision.
-- The AI is used where it adds precision ("removing the MongoDB driver agrees with DEC-7"),
-  not as a black box in front of every work item.
+- The instant check works without Rovo and uses no model tokens.
+- The panel shows which term matched which decision.
+- Rovo can explain why removing an unused MongoDB driver agrees with DEC-7 even though
+  the instant check flags the word MongoDB.
 
 ## Rejected alternatives
 

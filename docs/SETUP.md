@@ -1,136 +1,154 @@
-# Precedent: setup and test guide
+# Precedent setup and test guide
 
-This guide takes about 5 minutes. Steps 1 to 4 need nothing but a Jira Cloud site. Steps 5 to 7 are
-optional and show the AI and enforcement layers.
+**Allow about five minutes for the core Jira demo.** Steps 1–4 show a likely conflict and a reasoned
+exception. Rovo, workflow changes and an MCP client are optional and take extra setup.
 
-**You need:** a Jira Cloud site where you are a site admin. For step 5, Rovo must be on for the site.
-For step 6, a company-managed project.
+**Choose a test site.** You'll need a Jira Cloud site admin to install the app, a Jira administrator
+to load the sample, and a project where you can create and edit tasks. One person can have all three
+permissions. Use a company-managed test project if you want to try the workflow rule.
+
+> We recommend an isolated site. Loading sample data skips the initial search of existing work.
+> While sample rules are active, creating, editing or viewing work in **any project** can flag it.
+> A configured workflow rule can block that work. Use fictional data. People with register access
+> can see work item keys and exception notes in decision history. See [Privacy](../PRIVACY.md).
 
 ## 1. Install
 
 1. Open the [install link](https://developer.atlassian.com/console/install/10c81e9c-6e01-4e2a-a3e2-507001711913?signature=AYABeNnNzjuKUPCM3sCN%2Bro1toIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucByZzfVs0pxRzHMLiaLnUG5QAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDENHCd%2By1OIfliWjfgIBEIA7sX7EZrGOl%2BturzbMxykl2Ku%2Fz8GNo8%2BUXCKoNkzAXAC%2BhjmYEtBaxUa6FchM7cAHUjaPptATk5AAafgAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFg23A8a%2F6KR1zu9nd2SThLAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMLBArhP60KC%2BIcEo9AgEQgDtS0QtHWpp23ZT5jcin03zf72C8O6n2YJt1SHtt%2BzGMiATEqpLqfCTsv1v8ZCfuCmoQraQR0rpCU2XbngAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAXRV4p6gecmj6ngkHjDZz6sAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzvrQZopfGd%2BDuxAAACARCAOxfGFxybrQI2zog4FtxZMGqD9rU%2BKTZxOVZnxj8KzYhxYc6qde8VtNcsij9AG0zv2%2Fsuf1LNI0l%2FubgcAgAAAAAMAAAQAAAAAAAAAAAAAAAAACzrgtNwcgXTNe6sqoVaYt%2F%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKJ4x2kx1krhSAU6uD7LFYLa41M2mzRu40hpnlCsqIljIjDb94el1fcI0yuOGs1Nra9VW3V1JbwmibTegumJdDBUKQ%3D&product=jira).
-2. Pick your site and select **Install**. Accept the permissions (read and write Jira work items, app storage).
+2. Pick the test site and select **Install**. Review and accept the requested permissions for Jira work
+   item reads and writes and app storage.
 
 ## 2. Load the sample register
 
-1. In Jira, open **Apps** in the left sidebar, then **Precedent**.
-2. Select the **Setup** tab, then **Load sample data**.
+1. In Jira, go to **Apps → Precedent → Setup** and select **Load sample data**. This needs an empty
+   register. If the site already has decisions, use a fresh test installation.
+2. The Acme Payments register has ten decisions. **Decisions** initially shows eight active records,
+   including **DEC-7 · Stay on PostgreSQL**. Open **Details** to see why the team rejected MongoDB
+   and DynamoDB. DEC-2 is in **History** and DEC-10 is a sample proposal in **Review inbox**.
 
-You now have 10 decisions from "Acme Payments", a fictional payments company. The headline is
-**DEC-7: Stay on PostgreSQL**, which rejected MongoDB and DynamoDB. One decision (DEC-10) waits in the
-**Review inbox**, as if an AI agent had proposed it.
+## 3. Compare two tickets
 
-## 3. See a conflict on a work item
+In **Setup**, pick a simple test project and select **Create sample work items**. Keep both new keys.
+The instant check matches rejected alternatives and watch terms without calling an AI model.
 
-1. Still on **Setup**, under *2. See it on a work item*, pick any project and select **Create sample work items**.
-   This creates two work items:
-   - "Move the session store to MongoDB" (contradicts DEC-7)
-   - "Remove the leftover MongoDB driver from billing-service" (a false alarm, see step 5)
+| Work item | Why the distinction matters |
+| --- | --- |
+| Move the session store to MongoDB | The plan introduces a database DEC-7 rejected. |
+| Remove the leftover MongoDB driver from billing-service | The cleanup follows DEC-7 even though it mentions MongoDB. |
 
-   You can also create your own work item that mentions MongoDB, GraphQL, RabbitMQ or a manual deploy.
-2. Open "Move the session store to MongoDB". In the right column, under **Apps**, the **Precedent** row
-   shows the lozenge **Likely conflict**. Select it to expand the panel and see DEC-7, why the team
-   decided it, and who owns it.
+Open the **Move** ticket. In the right column under **Apps**, the **Precedent** row should show
+**Likely conflict**. Expand it to see the match, owner and rationale. Leave **Remove** untouched for step 5.
 
-No AI was used: the instant check matches the options a decision rejected and its watch terms.
+If the project list is empty or creation fails, see [Troubleshooting](#troubleshooting).
+You can also create standard tasks manually with the titles above.
 
-## 4. Resolve it
+## 4. Resolve the migration
 
-In the panel, pick one:
+**Optional workflow test, before accepting anything.** If you want to see Jira block the move,
+[configure the guardrail](#configure-the-guardrail) on the test workflow now. With the conflict still
+open, try moving **Move** to **In Progress**. Jira should refuse and direct you to Precedent.
+Without that validator you can go straight to the panel.
 
-- **Accept as exception**: give a reason (for example "approved spike, two weeks"). Your name, the date and
-  the reason are saved on the work item and in DEC-7's history. The panel shows **Exception accepted**.
-- **Not a conflict**: dismisses DEC-7 for this work item only.
-- **Propose a change**: when the work item shows that the decision itself should change. Edit what the
-  decision should say, its rejected alternatives and watch terms, and say why. For example, allow MongoDB
-  for short-lived session data only: remove "MongoDB" from the rejected alternatives and "mongo" from the
-  watch terms. The revision goes to the review inbox.
+1. Expand **Precedent** on **Move**. Choose **Accept as exception**, enter “Two-week spike with synthetic
+   data only” and select **Accept exception**.
+2. Verify **Exception accepted** and the recorded reason. If you tried the blocked transition, repeat
+   it on the same key. The Precedent rule should now allow it.
+3. Leave DEC-7 active and unchanged through step 7. An exception applies to this ticket. It has no automatic
+   expiration, even if the reason mentions a time limit.
 
-Then open **Apps > Precedent**:
+## 5. Clear the false alarm
 
-- **Review inbox**: your proposed change waits here, with a diff against DEC-7 and a link to the work item.
-  Select **Approve**. The revision replaces DEC-7, and Precedent rechecks every open conflict DEC-7 caused.
-  The message says how many work items no longer conflict, and the work item is cleared without anyone
-  opening it. (DEC-10 also waits here, as if an AI agent had proposed it.)
-- **Decisions**: the register, with each decision's health: flags, exceptions and false alarms.
-  **Needs attention** turns them into feedback, for example "Teams accepted 3 exceptions. Is it still the
-  right call?". In the sample, DEC-4's review date has passed. Use **Revise** or **Supersede** to replace a
-  decision. Select a decision's id or **Details** to see its full record and **activity**: every work item it
-  flagged, each exception with its reason, and every change, with who and when.
-- **Open conflicts**: every work item with an unresolved conflict, across projects (JQL over the verdict).
-- **Record a decision**: a new decision also guards work already in flight. When you record, approve or
-  edit a decision, Precedent searches open work items for what it rejects and flags the ones that already
-  contradict it; the message says how many. (Loading the sample data skips this on purpose, so the fictional
-  Acme decisions never flag your real work.)
+Open **Remove** and expand **Precedent**. Expect **Likely conflict** again.
 
-## 5. Deep check with Rovo (needs Rovo)
+- **With Rovo** select **Deep check with Rovo**. The Precedent agent should recognize that removing the
+  driver agrees with DEC-7. Review **Save decision verdict** and select **Confirm selected** if correct.
+  Check Jira for **Clear**, **Deep check by Rovo** and the explanation. Reopen the panel if chat collapsed it.
+- **Without Rovo** the panel explains why Deep check is hidden. Choose **Not a conflict** to dismiss DEC-7
+  for this ticket. The instant check, exception and optional workflow rule still work.
 
-1. Open "Remove the leftover MongoDB driver from billing-service". The keyword check flags it, because it
-   mentions MongoDB.
-2. Select **Deep check with Rovo**. Rovo chat opens beside the work item with the Precedent agent.
-   Rovo asks you to confirm "Save decision verdict": select **Confirm selected**.
-3. The agent sees that removing MongoDB agrees with DEC-7, and saves the verdict **clear** with a
-   one-line explanation. An open panel updates by itself within a few seconds and shows
-   *Deep check by Rovo*. If the panel closed when Rovo opened, select the **Precedent** row again.
+If chat does not open, widen the browser to about 1280 pixels or more. Alternatively open **Ask Rovo**,
+choose **Precedent** and ask “Deep check KEY against our decisions and save the verdict.” Substitute the
+cleanup ticket's key. Keep the ticket unchanged until the save completes.
 
-Rovo chat needs a browser window about 1280 px wide or more. If nothing opens, widen the window, or open
-**Ask Rovo** in the top bar, pick **Precedent** and ask "Deep check" followed by the work item key.
+## 6. Check the results in Jira
 
-You can also chat with the agent: open Rovo, pick **Precedent**, and ask "What have we decided about databases?"
+Return to **Apps → Precedent → Decisions → DEC-7 → Details**. Under **Health** and **Activity**, look for
+the migration exception and the cleanup dismissal. Each decision keeps its latest 25 events.
+The **Review inbox** shows proposals awaiting approval. **Open conflicts** uses JQL to show up to 50
+unresolved items visible to you, most recently updated first. Refresh after Jira indexes changes.
 
-If Rovo is off, the panel says so and hides the Deep check button. Everything else still works.
+## 7. Check a plan over MCP (optional)
 
-## 6. Block risky transitions (optional, company-managed project)
-
-1. Open the project's **Project settings > Workflows** and select **Edit workflow**.
-2. Select the transition into *In Progress* (in a simplified workflow: *Any status → In Progress*).
-   In the side panel, under **Rules**, select **+** next to **Validate details**, pick
-   **Precedent decision guardrail**, then **Select** and **Add**.
-3. Select **Update workflow**.
-4. Try to move "Move the session store to MongoDB" to *In Progress*. Jira refuses: *"Precedent: this work
-   item contradicts a team decision…"*. Accept an exception in the panel, then try again: it moves.
-
-## 7. Connect an AI coding agent over MCP (optional)
-
-1. A site admin turns on Precedent's tools at **admin.atlassian.com**:
-   **Apps > Sites > your site > Connected apps**, search for **Precedent**, select **View app details**,
-   scroll to **Tools**, and select **Enable tools** next to *Expose tools to MCP-compatible apps*.
-2. In a terminal with Claude Code (the `.mcp.json` in this repository already includes Precedent):
+1. A site or organization admin enables [external MCP access](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/)
+   for this installation. Go to **admin.atlassian.com → Apps → Sites → your site → Connected apps**.
+   Find **Precedent → View app details → Tools**. Select **Enable tools** for external MCP clients.
+2. Use a supported client. In Claude Code, this repository's `.mcp.json` already includes Precedent.
+   Review and approve that server in the project. Outside the repository, add it once with
 
    ```bash
    claude mcp add --transport http precedent https://mcp.atlassian.com/forge/10c81e9c-6e01-4e2a-a3e2-507001711913
    ```
 
-3. Sign in: run `claude mcp login precedent` (or start `claude`, run `/mcp` and select **precedent**). Your
-   browser opens Atlassian's consent page, *"Claude Code is requesting access to Precedent"*. Pick your site
-   and select **Accept**. If it says the server is *awaiting approval* (you are in a clone of this repository),
-   start `claude` once in that folder, confirm the servers from its `.mcp.json`, then run the login again.
-4. Ask: *"We need faster session storage. Move the session store to MongoDB."*
-   Claude calls `check-change`, gets LIKELY_CONFLICT with DEC-7, and stops to explain the decision instead
-   of writing the code.
-5. Reply: *"Go ahead anyway: it's a throwaway spike for the demo."* Claude calls `record-exception`, then
-   writes the code. In Jira, **Apps > Precedent**, select **Details** on DEC-7: its activity shows
-   *Exception accepted in an AI agent*, with your name, the change and your reason, and its health counts
-   one more exception.
-6. Ask: *"Record our decision to use Redis for caching, rejecting Memcached."* Claude calls
-   `propose-decision`, and the decision appears in **Apps > Precedent > Review inbox**.
-7. Import existing ADRs: in a clone of this repository, ask *"Read the ADRs in docs/decisions and propose
-   each one to Precedent as a decision."* Precedent's own five architecture decisions land in the review
-   inbox, each marked *Proposed by an AI agent*.
+3. Sign in with `claude mcp login precedent` or use `/mcp` in Claude Code and select **precedent**.
+   Review the Atlassian consent screen and choose the same test site. The external client receives tool results.
+4. In a fresh chat, send this read-only request without a Jira key.
 
-For better behaviour, give the agent the skill file:
-[skills/precedent/SKILL.md](../skills/precedent/SKILL.md).
+   > Use only Precedent's check-change tool with changeDescription “Move the session store to MongoDB”.
+   > Show the verdict, decision ID and rationale. Stop if it conflicts. Do not edit files or record anything.
+
+   Verify that the tool actually ran and returned **LIKELY_CONFLICT** for **DEC-7**. The exception
+   from step 4 applies only to that Jira ticket. For a second check, substitute “Introduce RabbitMQ
+   for invoice retries” and look for **DEC-4**, the Kafka decision.
+
+For ongoing use, the [agent skill](../skills/precedent/SKILL.md) explains how to check before coding.
+The client decides when to invoke a tool. With explicit permission, `record-exception` logs a plan and
+reason in decision activity. It does not clear a Jira ticket. `propose-decision` can put a decision or an
+imported architecture decision record (ADR) into **Review inbox**. Neither write is needed here.
+
+## 8. Revise a decision last (optional)
+
+This changes the sample rule for the whole site. Finish the earlier checks first.
+
+1. Create a **new** work item titled “Try MongoDB for temporary sessions” and open its DEC-7 warning.
+2. Choose **Propose a change**. Allow MongoDB for temporary sessions in the statement, remove
+   “MongoDB” from rejected alternatives and “mongo” from watch terms, explain why, then **Send for review**.
+3. In **Apps → Precedent → Review inbox**, find the revision that says it replaces DEC-7. Check the diff
+   and source ticket. Select **Approve** only if the replacement link is present. Check **History** for
+   the superseded DEC-7 and **Decisions** for its active replacement.
+4. Check the recheck summary and the new ticket. Expand **Precedent** and select **Re-check** if necessary.
+
+The instant check uses the configured terms. Removing “MongoDB” removes that keyword warning across
+the site. Rovo can consider the narrower exception in the statement. A revision you create is a separate
+record and can remain after removing the original sample.
+
+## Configure the guardrail
+
+Use a company-managed test workflow you have permission to edit. A shared workflow can affect other projects.
+
+1. Open **Project settings → Workflows → Edit workflow**. Select the transition to **In Progress**
+   (often **Any status → In Progress**).
+2. Under **Rules**, select **+** beside **Validate details**, choose **Precedent decision guardrail**,
+   then **Select → Add → Update workflow**.
+3. Return to [step 4](#4-resolve-the-migration). The validator reads the saved verdict on this transition.
+   It blocks a stored open conflict. It does not wait for an in-progress check.
 
 ## Troubleshooting
 
-- **I don't see the Decision check panel.** It sits in the right column of the work item view, under
-  **Apps**, as a row named **Precedent**. Select the row to expand it. On narrow windows it moves below
-  the description.
-- **The panel says "No decisions recorded yet".** Do step 2 first.
-- **"Sample data only loads into an empty register".** Your register already has decisions. On the
-  **Setup** tab, **Remove sample data** removes only the sample, and **Start over** deletes every decision
-  (Jira admins only, after a confirmation). Either way, work items with an open conflict are rechecked, so
-  none stays blocked.
-- **The guardrail is not in the list of rules.** It is offered for company-managed and team-managed
-  projects, under *Validate details*. Make sure you are editing the workflow of the right project.
-- **MCP: "no sites available".** The admin toggle in step 7.1 is per site. Turn on the tools first.
+- **No project or a creation error?** Check permissions, reload Setup and try a project with a standard
+  Task type. An empty list can also mean Jira's project lookup failed. If there are no projects, use
+  **Open Projects** to create one. If your project requires extra fields, check which tickets already
+  exist and create only the missing tasks manually using the titles in step 3.
+- **No panel or stale result?** Expand **Apps** in the work item. On narrow screens look below the
+  description. Expand **Precedent**, choose **Re-check** and refresh Jira. Check edit access if saving fails.
+  If a previous Deep check appears out of date, run a new Deep check.
+- **Workflow test already resolved?** If DEC-7 is still active and unchanged, create a fresh migration
+  task and verify **Likely conflict** before retrying. Check the workflow assigned to that task type.
+- **MCP shows no site?** Check step 7 on the same installation. For a pending server approval, review
+  the project server in Claude Code and reconnect.
+- **How much work is rechecked?** After a register change, Precedent rechecks up to 20 visible work items,
+  prioritizing existing conflicts over possible new matches. Permissions, indexing and failed requests can
+  leave other items unchanged. Check individual items in their panels.
+- **Finished testing?** In Setup, **Remove sample data** removes sample decisions. It leaves Jira tickets
+  in place. The same 20-item limit applies to cleanup. Re-check any remaining blocked tickets.
+  **Start over** permanently deletes all decisions and their history, including real records. Neither
+  action is required for this walkthrough.

@@ -1,22 +1,24 @@
 # Precedent's own decisions
 
-These are the architecture decisions behind Precedent, written as ADRs. We keep them in
-Precedent too: a coding agent connected over MCP checks its changes against them before
-it edits this repo.
+These architecture decision records (ADRs) explain how Precedent is built. A connected coding
+agent can check a plan against them once the team approves them in the register.
 
 | ADR | Decision |
 | --- | --- |
 | [0001](0001-no-forge-llm-module.md) | No Forge LLM module and no paid AI API |
-| [0002](0002-no-external-egress.md) | No external egress: all data stays on Atlassian |
+| [0002](0002-no-external-egress.md) | No external fetches from the Forge app |
 | [0003](0003-forge-kvs-and-issue-property.md) | Decisions in Forge KVS, verdicts in a Jira issue property |
-| [0004](0004-deterministic-instant-check.md) | The instant check is deterministic; AI is the precise second layer |
+| [0004](0004-deterministic-instant-check.md) | Deterministic instant checks with optional Rovo review |
 | [0005](0005-ui-kit-only.md) | UI Kit only, no Custom UI |
 
-## Try it: import these ADRs over MCP
+## Optional ADR import over MCP
 
-With Precedent's MCP server connected (see [SETUP.md](../SETUP.md#7-connect-an-ai-coding-agent-over-mcp-optional)), ask your agent:
+First try the [read-only plan check](../SETUP.md#7-check-a-plan-over-mcp-optional).
+If you want to add proposals to the connected test site's register, ask your agent to do the following.
 
-> Read the ADRs in docs/decisions and propose each one to Precedent as a decision.
+> Read the five numbered ADRs in docs/decisions and propose each accepted decision to Precedent.
+> Leave them pending for review. Do not change any files.
 
-Each one lands in **Precedent → Review inbox** as *Proposed by an AI agent*. It guards
-nothing until a person approves it.
+New proposals appear in **Precedent → Review inbox** as *Proposed by an AI agent*.
+An existing active or proposed decision with the same title prevents a duplicate.
+Only approved decisions guard work.

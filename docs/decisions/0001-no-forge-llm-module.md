@@ -11,10 +11,10 @@ Precedent never adds the Forge `llm` module and never calls a paid AI API.
 
 ## Why
 
-- Forge LLMs bill from the first token and have no free allowance. Precedent has a $0 budget.
-- A team that already has Rovo, or a coding agent, already pays for a model. Precedent
-  brings the team's decisions, not another model.
-- No model keys means no secrets to store and no data sent to a model provider.
+- Precedent has a $0 development budget. The app adds no paid inference API.
+- Teams can use the Rovo agent or an authorized coding client with their existing access.
+- The Forge app stores no model provider keys. A connected client receives the tool results
+  and may send them to its own model provider. See [Privacy](../../PRIVACY.md).
 
 ## Rejected alternatives
 
