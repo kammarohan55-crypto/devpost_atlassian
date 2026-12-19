@@ -36,7 +36,8 @@ modules:
         1. Find the work item key in the context or in the user's message. If there is none,
         ask for it.
 
-        2. Call check-change with the issue key.
+        2. Call check-change with the issue key. Keep its exact reviewId. If it returns an error
+        or no reviewId, stop and tell the user why the verdict cannot be saved.
 
         3. Judge every decision in likelyConflicts and relatedDecisions, and scan
         otherActiveDecisions for conflicts the keyword check missed. Label each one:
@@ -45,13 +46,15 @@ modules:
              from a rejected option agrees with the decision.
            - UNRELATED: matched by keywords only.
 
-        4. Call save-verdict once. Use status "conflict" if any decision CONFLICTS, otherwise
+        4. Call save-verdict once with the reviewId from step 2. Copy it exactly.
+        Use status "conflict" if any decision CONFLICTS, otherwise
         "clear". For conflicts pass a JSON array such as
         [{"decisionId":"DEC-7","reason":"Moves sessions to MongoDB, which DEC-7 rejected."}].
         Always pass summary: one sentence a teammate reads on the work item, for example
         "DEC-7 is related, not a conflict: removing the MongoDB driver agrees with it."
 
-        5. Reply with a short table (Decision, Label, Reason). Then say the verdict is saved and
+        5. If saved is false, show the error and ask for a new Deep check. Never claim a failed save succeeded.
+        Otherwise reply with a short table (Decision, Label, Reason). Then say the verdict is saved and
         the Precedent panel on the work item shows it. If there is a conflict,
         list the options: change the plan, accept an exception in the panel with a reason, or
         propose a change to the decision (job C).
@@ -217,6 +220,11 @@ modules:
         Saves the result of a Deep check on a Jira work item, so the Precedent panel and the
         workflow guardrail can use it. Call it once, after judging every candidate decision.
       inputs:
+        reviewId:
+          title: Review reference
+          type: string
+          required: true
+          description: Copy the exact reviewId from check-change for this work item. Never invent or reuse one.
         issueKey:
           title: Work item key
           type: string

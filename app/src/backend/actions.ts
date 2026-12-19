@@ -14,7 +14,7 @@ import { toSummary } from '../shared/decisionFactory';
 import { adfToText } from '../shared/adf';
 import { listDecisions, getDecision } from './store';
 import { EXCEPTIONS_TO_REVISIT } from '../shared/health';
-import { checkIssue, createDecision, recordAgentException, saveDeepVerdict } from './service';
+import { checkIssue, createDecision, recordAgentException, reviewIdFor, saveDeepVerdict } from './service';
 
 interface ActionPayload {
   [input: string]: unknown;
@@ -58,7 +58,7 @@ export async function searchDecisionsAction(payload: ActionPayload) {
 const ISSUE_GUIDANCE =
   'Label each likely conflict and related decision CONFLICTS, RELATED or UNRELATED, and scan otherActiveDecisions for ' +
   'conflicts the keyword check cannot see. A keyword hit is not proof: removing or migrating away from a rejected option ' +
-  'agrees with the decision. Then call save-verdict once with the issue key.';
+  'agrees with the decision. Then call save-verdict once with the issue key and this exact reviewId.';
 
 function changeGuidance(verdict: string): string {
   if (verdict === 'LIKELY_CONFLICT') {
@@ -101,17 +101,19 @@ function checkResponse(text: string, decisions: Decision[], dismissed: string[],
 }
 
 /** GET `check-change`: checks a Jira work item or a free-text description of a planned change. */
-export async function checkChangeAction(payload: ActionPayload) {
+export async function checkChangeAction(payload: ActionPayload, context: unknown) {
   const issueKey = issueKeyFrom(payload);
   const change = typeof payload.changeDescription === 'string' ? payload.changeDescription.trim().slice(0, 4000) : '';
 
   if (issueKey) {
     const checked = await checkIssue(issueKey, 'user');
-    if (!checked.ok) return { error: `${checked.error} The user may not have access.` };
+    if (!checked.ok) return { error: checked.error };
+    const actor = accountIdFrom(context);
     const { issue, verdict, decisions } = checked.check;
     if (decisions.length === 0) return { issueKey, error: EMPTY_REGISTER_NOTE };
     return {
       issueKey,
+      reviewId: actor ? reviewIdFor(checked.check, actor) : null,
       summary: issue.summary,
       description: issue.description,
       labels: issue.labels,
@@ -201,7 +203,7 @@ export async function saveVerdictAction(payload: ActionPayload, context: unknown
   if (!issueKey) return { saved: false, error: 'No valid issue key. Ask the user which work item this verdict is for.' };
   const saved = await saveDeepVerdict(
     issueKey,
-    { status: payload.status, conflicts: payload.conflicts, summary: payload.summary },
+    { reviewId: payload.reviewId, status: payload.status, conflicts: payload.conflicts, summary: payload.summary },
     accountIdFrom(context),
   );
   if (!saved.ok) return { saved: false, error: saved.error };

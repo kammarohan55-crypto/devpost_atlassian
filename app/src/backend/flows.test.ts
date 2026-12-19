@@ -1,0 +1,196 @@
+// Exercise the deployed handlers together. Only Forge APIs and the resolver transport are stubbed.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { checkChangeAction, getDecisionAction, saveVerdictAction } from './actions';
+import { checkIssue, loadSampleData, recheckWorkItems, updateDecision } from './service';
+import { getDecision } from './store';
+import { onIssueEvent } from './trigger';
+import { SAMPLE_ISSUES } from '../shared/sampleData';
+import type { Decision, Verdict } from '../shared/types';
+import './resolvers';
+
+const { handlers } = vi.hoisted(() => ({ handlers: {} as Record<string, (input: any) => Promise<any>> }));
+vi.mock('@forge/resolver', () => ({
+  default: class {
+    define(name: string, callback: (input: any) => Promise<any>) { handlers[name] = callback; }
+    getDefinitions() { return handlers; }
+  },
+}));
+
+const kv = new Map<string, unknown>();
+vi.mock('@forge/kvs', () => ({
+  WhereConditions: { beginsWith: (prefix: string) => prefix },
+  kvs: {
+    get: async (key: string) => structuredClone(kv.get(key)),
+    set: async (key: string, value: unknown, options?: { keyPolicy?: string }) => {
+      if (options?.keyPolicy === 'FAIL_IF_EXISTS' && kv.has(key)) throw new Error('Key already exists');
+      kv.set(key, structuredClone(value));
+    },
+    delete: async (key: string) => kv.delete(key),
+    query: () => ({
+      where: (_field: string, prefix: string) => ({
+        limit: () => ({
+          getMany: async () => ({
+            results: Array.from(kv).filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value: structuredClone(value) })),
+          }),
+        }),
+      }),
+    }),
+    transact: () => {
+      const writes = new Map<string, unknown>();
+      return {
+        set(key: string, value: unknown) { writes.set(key, structuredClone(value)); return this; },
+        async execute() { writes.forEach((value, key) => kv.set(key, value)); },
+      };
+    },
+  },
+}));
+
+type Ticket = { summary: string; description: unknown; labels: string[]; properties: Record<string, unknown> };
+const tickets = new Map<string, Ticket>();
+const verdicts = new Map<string, Verdict>();
+const denied = new Set<string>();
+const refused = new Set<string>();
+let failCreate = 0;
+let failSearch = false;
+let failProjectList = false;
+let failVisibility = false;
+const response = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+async function jira(actor: string, url: string, init?: RequestInit) {
+  const body = init?.body ? JSON.parse(String(init.body)) : {};
+  if (url.includes('/project/search')) return response({ values: [] }, failProjectList ? 503 : 200);
+  if (url.includes('/project/')) return response({ issueTypes: [{ name: 'Task', id: '4' }] });
+  if (url.endsWith('/issue') && init?.method === 'POST') {
+    const key = 'NEW-' + (tickets.size + 1);
+    if (failCreate === tickets.size + 1) return response({}, 400);
+    const properties = Object.fromEntries((body.properties ?? []).map((p: any) => [p.key, p.value]));
+    tickets.set(key, { labels: [], ...body.fields, properties });
+    return response({ key }, 201);
+  }
+  if (url.endsWith('/issue/bulkfetch')) {
+    expect(actor).toBe('user');
+    const keys = body.issueIdsOrKeys.filter((key: string) => tickets.has(key) && !denied.has(key));
+    return response({ issues: keys.map((key: string) => ({ key })) }, failVisibility ? 503 : 200);
+  }
+  if (url.endsWith('/search/jql')) {
+    if (failSearch) return response({}, 503);
+    const keys = [...tickets.keys()].filter((key) => !denied.has(key) &&
+      (!body.jql.includes('.open =') || verdicts.get(key)?.open === 'yes'));
+    const offset = Number(body.nextPageToken ?? 0);
+    const page = keys.slice(offset, offset + body.maxResults);
+    const end = offset + page.length;
+    return response({
+      issues: page.map((key) => ({ key, properties: { 'precedent-verdict': verdicts.get(key) } })),
+      nextPageToken: end < keys.length ? String(end) : undefined, isLast: end >= keys.length,
+    });
+  }
+  const key = /\/issue\/([A-Z]+-\d+)/.exec(url)?.[1];
+  if (!key) throw Error('Unexpected Jira request ' + url);
+  const issue = tickets.get(key);
+  if (!issue || (actor === 'user' && denied.has(key))) return response({}, 404);
+  if (url.includes('/properties/')) {
+    if (init?.method === 'PUT') {
+      if (refused.has(actor)) return response({}, 403);
+      verdicts.set(key, body);
+      return response({});
+    }
+    return response({ value: verdicts.get(key) }, verdicts.has(key) ? 200 : 404);
+  }
+  return response({ key, fields: issue, properties: url.includes('properties=') ? issue.properties : {} });
+}
+vi.mock('@forge/api', () => ({
+  route: (strings: TemplateStringsArray, ...args: string[]) => String.raw(strings, ...args),
+  default: {
+    asUser: () => ({ requestJira: (url: string, init?: RequestInit) => jira('user', url, init) }),
+    asApp: () => ({ requestJira: (url: string, init?: RequestInit) => jira('app', url, init) }),
+  },
+}));
+
+const context = { principal: { accountId: 'reviewer' }, accountId: 'reviewer', siteUrl: 'https://test.atlassian.net' };
+const add = (key: string, summary = SAMPLE_ISSUES[0].summary, labels = ['precedent-sample']) =>
+  tickets.set(key, { summary, labels, description: null, properties: {} });
+const original = async () => (await getDecision('DEC-7'))!;
+const review = async (key = 'DEMO-1') => checkChangeAction({ issueKey: key }, context) as Promise<any>;
+const confirm = (reviewId: unknown, issueKey = 'DEMO-1', actor = context) =>
+  saveVerdictAction({ issueKey, reviewId, status: 'clear', summary: 'Removing a driver is fine.' }, actor);
+
+beforeEach(async () => {
+  kv.clear();
+  verdicts.clear();
+  tickets.clear();
+  denied.clear();
+  refused.clear();
+  failCreate = 0;
+  failSearch = failProjectList = failVisibility = false;
+  await loadSampleData('owner');
+  add('DEMO-1', SAMPLE_ISSUES[1].summary);
+});
+
+describe('Rovo read and confirmation', () => {
+  it('returns a short review reference that works for the reviewed ticket', async () => {
+    const { reviewId } = await review();
+    expect(reviewId).toMatch(/^[a-f0-9]{16}$/);
+    expect(await confirm(reviewId)).toMatchObject({ saved: true });
+    expect(verdicts.get('DEMO-1')).toMatchObject({ source: 'deep', status: 'clear' });
+  });
+  it('rejects the old answer after an edit even when two checks overlap', async () => {
+    const earlier = await review();
+    add('DEMO-1');
+    const later = await review();
+    expect(await confirm(earlier.reviewId)).toMatchObject({ saved: false, error: expect.stringMatching(/check-change/) });
+    expect(verdicts.get('DEMO-1')?.open).toBe('yes');
+    expect(await saveVerdictAction({
+      issueKey: 'DEMO-1', reviewId: later.reviewId, status: 'conflict', conflicts: 'DEC-7: Reject MongoDB.',
+    }, context)).toMatchObject({ saved: true });
+  });
+  it('rejects missing, cross-actor, cross-issue and outdated policy references', async () => {
+    const { reviewId } = await review();
+    add('DEMO-2', SAMPLE_ISSUES[1].summary);
+    await review('DEMO-2');
+    expect(await confirm(undefined)).toMatchObject({ saved: false });
+    expect(await confirm(reviewId, 'DEMO-2')).toMatchObject({ saved: false });
+    expect(await confirm(reviewId, 'DEMO-1', { ...context, principal: { accountId: 'other' } })).toMatchObject({ saved: false });
+    await updateDecision('DEC-7', { ...await original(), statement: 'Use MongoDB for sessions now.' }, 'owner');
+    expect(await confirm(reviewId)).toMatchObject({ saved: false });
+    expect(verdicts.get('DEMO-1')?.source).toBe('instant');
+  });
+  it('rejects an older confirmation after a different verdict has been recorded', async () => {
+    const { reviewId } = await review();
+    await confirm(reviewId);
+    expect(await confirm(reviewId)).toMatchObject({ saved: false });
+    expect((await original()).stats.dismissed).toBe(1);
+  });
+});
+
+describe('persistence and setup failures', () => {
+  it('reports a refused check, counts nothing, and allows a user retry once', async () => {
+    refused.add('app');
+    refused.add('user');
+    const result = await checkIssue('DEMO-1', 'user');
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/save/) });
+    expect(verdicts.size).toBe(0);
+    expect((await original()).stats.flagged).toBe(0);
+    refused.delete('user');
+    await checkIssue('DEMO-1', 'user');
+    await checkIssue('DEMO-1', 'user');
+    expect((await original()).stats.flagged).toBe(1);
+  });
+  it('does not count a failed clear as a released ticket', async () => {
+    await review();
+    refused.add('app');
+    refused.add('user');
+    await updateDecision('DEC-7', { ...await original(), rejectedAlternatives: [], watchTerms: [] }, 'owner');
+    expect(await recheckWorkItems({ citing: ['DEC-7'] })).toMatchObject({ cleared: 0, failed: 1 });
+    expect(verdicts.get('DEMO-1')?.open).toBe('yes');
+  });
+  it('shows created keys when the second creation fails or checking fails', async () => {
+    tickets.clear();
+    failCreate = 2;
+    const input = { payload: { projectKey: 'NEW' } };
+    expect(await handlers.createSampleIssues(input)).toMatchObject({ ok: false, created: ['NEW-1'] });
+    tickets.clear();
+    failCreate = 0;
+    refused.add('app');
+    refused.add('user');
+    expect(await handlers.createSampleIssues(input)).toMatchObject({ ok: false, created: ['NEW-1', 'NEW-2'] });
+  });
+});

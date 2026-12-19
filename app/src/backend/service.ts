@@ -2,6 +2,7 @@
 // and the issue trigger. Every function returns { ok: false, error } instead of
 // throwing, so callers can show the message to a person or an agent.
 
+import { createHash } from 'node:crypto';
 import type { Conflict, Decision, DecisionEventType, Verdict } from '../shared/types';
 import { instantCheck, likelyReason } from '../shared/matcher';
 import { mentionJql } from '../shared/jql';
@@ -157,19 +158,34 @@ export async function checkIssue(
   if (!sameVerdict(stored, next)) {
     let written = await writeVerdict(issueKey, next, 'app');
     if (!written.ok && readAs === 'user') written = await writeVerdict(issueKey, next, 'user');
-    if (!written.ok) console.warn('checkIssue: verdict not stored', issueKey, written.error);
+    if (!written.ok) return fail(`${written.error} The workflow still uses the last saved check. Try again.`);
     newFlags = await claimNewFlags(stored, next, issueKey);
     if (!options.deferFlags && newFlags.length > 0) {
       await recordEvent(newFlags, 'flagged', { by: null, issueKey, note: 'Instant check' });
     }
   }
-  return { ok: true, check: { issue: issue.value, verdict: next, decisions }, newFlags };
+  const verdict = stored && sameVerdict(stored, next) ? stored : next;
+  return { ok: true, check: { issue: issue.value, verdict, decisions }, newFlags };
+}
+
+// A version reference, never an authorization credential. Recompute against fresh reads
+// on confirmation. Concurrent checks can coexist without sharing a "latest" review slot.
+export function reviewIdFor({ issue, decisions, verdict }: IssueCheck, accountId: string): string {
+  const policies = decisions.filter((d) => d.status === 'Active').map((d) => [
+    d.id, d.title, d.statement, d.rationale, d.rejectedAlternatives, d.watchTerms, d.tags,
+  ]);
+  const snapshot = [
+    accountId, issue.key, issue.summary, issue.description, issue.labels, policies,
+    verdict.checkedAt, verdict.source, verdict.status, verdict.dismissed, verdict.acknowledgedAt,
+    verdict.conflicts.map((c) => c.decisionId),
+  ];
+  return createHash('sha256').update(JSON.stringify(snapshot)).digest('hex').slice(0, 16);
 }
 
 /** Stores the Rovo agent's Deep check verdict. Runs with the user's permissions. */
 export async function saveDeepVerdict(
   issueKey: string,
-  input: { status: unknown; conflicts?: unknown; summary?: unknown },
+  input: { reviewId: unknown; status: unknown; conflicts?: unknown; summary?: unknown },
   accountId: string | null,
 ): Promise<{ ok: true; verdict: Verdict } | Failure> {
   const [issue, decisions, prevRead] = await Promise.all([
@@ -180,6 +196,9 @@ export async function saveDeepVerdict(
   if (!issue.ok) return fail(`${issue.error} The user may not have access.`);
   if (!prevRead.ok) return fail(`${prevRead.error} Try again in a moment.`);
   const prev = prevRead.value;
+  if (!accountId || !prev || input.reviewId !== reviewIdFor({ issue: issue.value, decisions, verdict: prev }, accountId)) {
+    return fail('Review missing or out of date. Run check-change again, review the latest work item and decisions, then confirm a new verdict.');
+  }
   const active = new Set(decisions.filter((d) => d.status === 'Active').map((d) => d.id));
   const parsed = parseDeepInput(input, active);
   if (!parsed.ok) return parsed;

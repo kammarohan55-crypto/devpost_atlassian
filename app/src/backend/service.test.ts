@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sampleToDecision } from '../shared/decisionFactory';
 import { SAMPLE_DECISIONS, SAMPLE_ISSUES } from '../shared/sampleData';
 import type { Decision, Verdict } from '../shared/types';
-import { changeDecisionStatus, checkIssue, proposeRevision, saveDeepVerdict, updateDecision } from './service';
+import { changeDecisionStatus, checkIssue, proposeRevision, reviewIdFor, saveDeepVerdict, updateDecision } from './service';
 import { getDecision } from './store';
 
 // Keep the service and matching logic real. Only the Forge storage and Jira boundaries are local.
@@ -45,8 +45,10 @@ beforeEach(() => {
 
 describe('rechecking a saved Rovo conflict after editing the cited decision', () => {
   beforeEach(async () => {
-    await checkIssue(issue.key, 'user');
+    const reviewed = await checkIssue(issue.key, 'user');
+    if (!reviewed.ok) throw new Error(reviewed.error);
     const saved = await saveDeepVerdict(issue.key, {
+      reviewId: reviewIdFor(reviewed.check, 'reviewer'),
       status: 'conflict',
       conflicts: 'DEC-7: MongoDB would add a second database.',
       summary: 'The team chose PostgreSQL.',

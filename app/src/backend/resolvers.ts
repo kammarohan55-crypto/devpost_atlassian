@@ -162,12 +162,18 @@ resolver.define('createSampleIssues', async ({ payload }) => {
   const projectKey = typeof payload?.projectKey === 'string' ? payload.projectKey.trim().toUpperCase() : '';
   if (!/^[A-Z][A-Z0-9_]*$/.test(projectKey)) return { ok: false, error: 'Pick a project first.' };
   const keys: string[] = [];
+  const unchecked: string[] = [];
   for (const sample of SAMPLE_ISSUES) {
-    const created = await createIssue(projectKey, sample.summary, sample.description);
-    if (!created.ok) return { ok: false, error: created.error, created: keys };
+    const created = await createIssue(projectKey, sample.summary, sample.description).catch(() => null);
+    if (!created?.ok) {
+      const error = created?.error ?? 'Jira did not confirm the creation. Check the project before retrying.';
+      return { ok: false, error, created: keys, unchecked };
+    }
     keys.push(created.value);
-    await checkIssue(created.value, 'user');
+    const checked = await checkIssue(created.value, 'user').catch(() => null);
+    if (!checked?.ok) unchecked.push(created.value);
   }
+  if (unchecked.length) return { ok: false, error: 'Some checks could not be saved.', created: keys, unchecked };
   return { ok: true, created: keys };
 });
 

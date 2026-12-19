@@ -101,17 +101,21 @@ const SetupPanel = (props: {
     if (!project) return;
     setCreating(true);
     try {
-      const result = (await invoke('createSampleIssues', { projectKey: project.value })) as Result & { created?: string[] };
+      const result = (await invoke('createSampleIssues', { projectKey: project.value })) as Result & { created?: string[]; unchecked?: string[] };
+      const keys = result.created ?? [];
+      if (keys.length) setCreated((before) => [...new Set([...before, ...keys])]);
       if (result.ok) {
-        setCreated((result.created as string[]) ?? []);
-        const keys = (result.created as string[]) ?? [];
         props.onFlash({
           appearance: 'success',
           text: `Created ${keys.join(' and ')}. Open them to see the Precedent panel on the work item.`,
         });
-      } else props.onFlash({ appearance: 'error', text: result.error });
+      } else {
+        const kept = keys.length ? ` Already created ${keys.join(' and ')}. Check the project before creating more.` : '';
+        const retry = result.unchecked?.length ? ` Open ${result.unchecked.join(' and ')} and select Re-check in Precedent.` : '';
+        props.onFlash({ appearance: 'error', text: result.error + kept + retry });
+      }
     } catch {
-      props.onFlash({ appearance: 'error', text: 'Could not create the sample work items. Try again.' });
+      props.onFlash({ appearance: 'error', text: 'Jira did not confirm creation. Check the project before retrying.' });
     } finally {
       setCreating(false);
     }
