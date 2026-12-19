@@ -6,9 +6,14 @@ external fetch permissions. Optional MCP clients receive data when you authorize
 ## Who can see what
 
 **The decision register is shared across the Jira installation.** People who can open it can see decision
-text, sources, work item keys, activity, exception reasons and associated users. This includes information
-copied into history from work items they may be unable to open in Jira. The register does not apply
-per-issue visibility checks to those copies. Use information suitable for everyone with register access.
+text, owners, aggregate counts and activity without a linked Jira ticket. This includes proposals and
+plan exceptions recorded without a ticket key. Use text and links suitable for everyone with register access.
+
+Precedent checks ticket-linked activity against the current user's [Jira access](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/#api-rest-api-3-issue-bulkfetch-post).
+It withholds the event, actor, key and note if Jira cannot verify access. The register also filters
+recognized Jira ticket links such as `/browse/KEY-123` on the current site. The agent's decision
+detail omits such links. Other URLs and manual references in free text can be shared. Do not paste
+restricted ticket content into decision text. Aggregate counts can include hidden events.
 
 A Jira administrator controls loading and removing sample decisions and resetting the register.
 Regular editing, approval and revocation do not require a separate reviewer role. The workflow rule is
@@ -21,6 +26,10 @@ a decision aid. Jira users with edit access can change [issue properties](https:
 | Forge KVS, per installation | Decision text, alternatives, watch terms, tags, dates, links, status, owner and creator account IDs, counters and the latest 25 events per decision. Events can include work item keys, actors, times, proposed changes and exception notes. |
 | Forge KVS, operational data | The next decision number, flags keyed by decision and work item to prevent double counting, and Deep check request timestamps keyed by work item. A saved Deep check normally clears its request marker. An unfinished request can leave a timestamp behind. |
 | Jira work item property `precedent-verdict` | Status, cited decisions, reasons, related decisions, dismissals, a summary, text hash, decision fingerprints, timestamps, account IDs for Deep checks and exceptions, and the exception reason. |
+| Jira sample marker | Setup creates tickets with the `precedent-sample` property set to true. A user can also opt in a test ticket with the `precedent-sample` label. |
+
+Short-lived Forge KVS keys coordinate updates to a decision. A Deep check passes a short review
+reference back to the save action to detect stale results. It grants no access to Jira.
 
 Precedent uses Atlassian user components to display people by account ID. Free-text fields and source
 links can contain personal information if you supply it. Do not include credentials, restricted ticket
@@ -42,9 +51,10 @@ diagnostic details from failed Jira requests.
 
 ## Retention and cleanup
 
-- **Remove sample data** removes sample decisions. **Start over** permanently removes the register's
-  decisions and history. Neither removes Jira work items. Cleanup rechecks up to 20 visible open conflicts.
-  Other verdicts and request markers may remain. Open the relevant panel to recheck a ticket.
+- **Remove sample data** removes sample decisions, including new revisions of those decisions.
+  **Start over** permanently removes all decisions and history. Neither removes Jira work items or their
+  sample markers. Continue cleanup in batches of up to 20 visible open conflicts. Other verdicts and
+  request markers may remain. Open the relevant panel to recheck a ticket.
 - Uninstalling disconnects the installation from its Forge data. Atlassian applies its
   [hosted storage retention policy](https://developer.atlassian.com/platform/forge/storage-reference/hosted-storage-data-lifecycle/).
   A reinstall starts with a separate installation. Treat Jira verdict properties as separate data that

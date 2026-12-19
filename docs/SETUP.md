@@ -7,10 +7,10 @@ exception. Rovo, workflow changes and an MCP client are optional and take extra 
 to load the sample, and a project where you can create and edit tasks. One person can have all three
 permissions. Use a company-managed test project if you want to try the workflow rule.
 
-> We recommend an isolated site. Loading sample data skips the initial search of existing work.
-> While sample rules are active, creating, editing or viewing work in **any project** can flag it.
-> A configured workflow rule can block that work. Use fictional data. People with register access
-> can see work item keys and exception notes in decision history. See [Privacy](../PRIVACY.md).
+> Use fictional data on an isolated site. **Create sample work items** marks both tickets automatically.
+> On Jira tickets, sample rules only apply to marked items or ones labeled `precedent-sample`.
+> Free-text plan checks include sample rules. Decision text and aggregate counts are shared across
+> the installation. Ticket-linked activity requires access to that ticket. See [Privacy](../PRIVACY.md).
 
 ## 1. Install
 
@@ -40,7 +40,8 @@ Open the **Move** ticket. In the right column under **Apps**, the **Precedent** 
 **Likely conflict**. Expand it to see the match, owner and rationale. Leave **Remove** untouched for step 5.
 
 If the project list is empty or creation fails, see [Troubleshooting](#troubleshooting).
-You can also create standard tasks manually with the titles above.
+For manual tests, create tasks with those titles and add the Jira label `precedent-sample` to both.
+Tickets made by older versions also need the label. Reopen **Precedent** and choose **Re-check**.
 
 ## 4. Resolve the migration
 
@@ -68,14 +69,16 @@ Open **Remove** and expand **Precedent**. Expect **Likely conflict** again.
 
 If chat does not open, widen the browser to about 1280 pixels or more. Alternatively open **Ask Rovo**,
 choose **Precedent** and ask “Deep check KEY against our decisions and save the verdict.” Substitute the
-cleanup ticket's key. Keep the ticket unchanged until the save completes.
+cleanup ticket's key. The agent supplies a **Review reference**. Leave it unchanged. If the ticket,
+active decisions or saved verdict change before confirmation, start a fresh Deep check.
 
 ## 6. Check the results in Jira
 
 Return to **Apps → Precedent → Decisions → DEC-7 → Details**. Under **Health** and **Activity**, look for
-the migration exception and the cleanup dismissal. Each decision keeps its latest 25 events.
-The **Review inbox** shows proposals awaiting approval. **Open conflicts** uses JQL to show up to 50
-unresolved items visible to you, most recently updated first. Refresh after Jira indexes changes.
+the migration exception and the cleanup dismissal. Each decision keeps the latest 25 events.
+Ticket activity can be hidden if Jira cannot verify your access. **Review inbox** shows pending proposals.
+**Open conflicts** shows up to 50 visible results at a time. Use **Load more conflicts** for the next
+page or **Refresh** after Jira indexes changes.
 
 ## 7. Check a plan over MCP (optional)
 
@@ -107,9 +110,10 @@ imported architecture decision record (ADR) into **Review inbox**. Neither write
 
 ## 8. Revise a decision last (optional)
 
-This changes the sample rule for the whole site. Finish the earlier checks first.
+This changes the sample rule for all sample tickets and free-text plan checks. Finish earlier steps first.
 
-1. Create a **new** work item titled “Try MongoDB for temporary sessions” and open its DEC-7 warning.
+1. Create a **new** work item titled “Try MongoDB for temporary sessions”, add the label
+   `precedent-sample` and open its DEC-7 warning.
 2. Choose **Propose a change**. Allow MongoDB for temporary sessions in the statement, remove
    “MongoDB” from rejected alternatives and “mongo” from watch terms, explain why, then **Send for review**.
 3. In **Apps → Precedent → Review inbox**, find the revision that says it replaces DEC-7. Check the diff
@@ -117,9 +121,9 @@ This changes the sample rule for the whole site. Finish the earlier checks first
    the superseded DEC-7 and **Decisions** for its active replacement.
 4. Check the recheck summary and the new ticket. Expand **Precedent** and select **Re-check** if necessary.
 
-The instant check uses the configured terms. Removing “MongoDB” removes that keyword warning across
-the site. Rovo can consider the narrower exception in the statement. A revision you create is a separate
-record and can remain after removing the original sample.
+The instant check uses the configured terms. Removing “MongoDB” removes that keyword warning for the
+sample. Rovo can consider the narrower exception in the statement. A new replacement of a sample
+decision is also a sample and is included when an admin removes the sample.
 
 ## Configure the guardrail
 
@@ -135,20 +139,21 @@ Use a company-managed test workflow you have permission to edit. A shared workfl
 ## Troubleshooting
 
 - **No project or a creation error?** Check permissions, reload Setup and try a project with a standard
-  Task type. An empty list can also mean Jira's project lookup failed. If there are no projects, use
+  Task type. For **Project lookup failed**, check access and reload the page. If there are no projects, use
   **Open Projects** to create one. If your project requires extra fields, check which tickets already
-  exist and create only the missing tasks manually using the titles in step 3.
+  exist and create only the missing tasks manually using the titles and label in step 3.
+  If a check failed after creation, use the displayed ticket links and **Re-check**. Do not create duplicates.
 - **No panel or stale result?** Expand **Apps** in the work item. On narrow screens look below the
   description. Expand **Precedent**, choose **Re-check** and refresh Jira. Check edit access if saving fails.
   If a previous Deep check appears out of date, run a new Deep check.
 - **Workflow test already resolved?** If DEC-7 is still active and unchanged, create a fresh migration
-  task and verify **Likely conflict** before retrying. Check the workflow assigned to that task type.
+  task with the label `precedent-sample` and verify **Likely conflict** before retrying. Check the workflow assigned to that task type.
 - **MCP shows no site?** Check step 7 on the same installation. For a pending server approval, review
   the project server in Claude Code and reconnect.
-- **How much work is rechecked?** After a register change, Precedent rechecks up to 20 visible work items,
-  prioritizing existing conflicts over possible new matches. Permissions, indexing and failed requests can
-  leave other items unchanged. Check individual items in their panels.
+- **How much work is rechecked?** A register change starts a batch of up to 20 visible items, prioritizing
+  existing conflicts. Select **Continue recheck** until finished, or **Retry search** after a search error.
+  Permissions, indexing and failed requests can leave other items unchanged. Check individual items in their panels.
 - **Finished testing?** In Setup, **Remove sample data** removes sample decisions. It leaves Jira tickets
-  in place. The same 20-item limit applies to cleanup. Re-check any remaining blocked tickets.
+  in place. Continue through the cleanup batches and re-check any remaining blocked tickets.
   **Start over** permanently deletes all decisions and their history, including real records. Neither
   action is required for this walkthrough.

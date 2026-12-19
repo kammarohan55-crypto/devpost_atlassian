@@ -19,9 +19,9 @@ Built on Forge for [Codegeist 2026](https://codegeist2026.devpost.com/) in Apps 
 | **Workflow** | An optional validator checks the stored verdict on a configured transition. A conflict stays open until someone resolves it. A missing check does not block a transition. |
 | **Resolution** | Accept an exception with a reason, dismiss a false alarm for this ticket, or propose a change. The register shows recent activity, including exception notes. |
 | **Review inbox** | Review a proposed revision alongside the decision it replaces. Approval activates the replacement and supersedes its predecessor. |
-| **Work in progress** | A register change can recheck up to 20 visible work items, starting with existing conflicts. Open an item's panel to recheck it individually. |
+| **Work in progress** | A register change rechecks visible work in batches of up to 20, starting with existing conflicts. Select **Continue recheck** for the next batch. |
 | **Coding agents over MCP** | Ask a connected client to call `check-change` on a plan. The tool returns a verdict and guidance. The client can pause, record an explicitly approved exception or propose a decision. |
-| **Decision register** | Review health counters and the latest 25 events per decision. The Open conflicts tab queries up to 50 visible results across projects. |
+| **Decision register** | Review health counters and recent activity. **Open conflicts** retrieves up to 50 visible results per page across projects. |
 
 ## How it works
 
@@ -38,19 +38,16 @@ Coding agent → MCP check-change → Plan verdict and guidance for the agent
 - **Matching.** The deterministic check reads the summary, up to 4,000 characters of description and
   labels. Tags help rank related decisions. Rovo can distinguish a migration from a cleanup.
 - **Rechecks.** Deep checks store fingerprints of the statement, rejected alternatives and watch terms.
-  Run Deep check again to refresh older verdicts without fingerprints.
+  A change to a cited rule invalidates the old conflict even if the matching keyword disappears.
+  A review reference ties confirmation to the reviewer, ticket, saved check and active decisions.
+  If these change, run a new Deep check. Older verdicts without fingerprints may need a fresh check too.
 - **Hosting.** Forge KVS holds the register. A Jira issue property supplies the status, workflow validator
   and JQL index. The app declares no external fetch permissions and uses no paid model API. Deep checks
   use the site's Rovo. An authorized external MCP client receives tool results and uses its own model.
 - **Access.** Agent actions take the actor from Forge context. Issue reads for a person use their Jira
   permissions. Background checks run as the app, and instant verdicts can be stored as the app.
-  Register history is shared across the installation, including work item keys and exception reasons.
-  Review [Privacy](PRIVACY.md) before using real data.
-
-**Changes in this repository since 2.17.0.** Editing a proposal preserves the decision it replaces.
-Rechecking a saved Rovo conflict now detects a change to the cited policy even when the matching
-keyword has disappeared. An edit to the rationale alone preserves the verdict. Installations on
-2.17.0 still have the earlier behavior.
+  Decision text and counters are shared across the installation. Jira access checks filter ticket-linked
+  events from each decision's latest 25 entries. Review [Privacy](PRIVACY.md) before using real data.
 
 ### Forge modules
 
@@ -69,7 +66,8 @@ keyword has disappeared. An edit to the rationale alone preserves the verdict. I
 
 **[Install Precedent on your Jira Cloud site](https://developer.atlassian.com/console/install/10c81e9c-6e01-4e2a-a3e2-507001711913?signature=AYABeNnNzjuKUPCM3sCN%2Bro1toIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucByZzfVs0pxRzHMLiaLnUG5QAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDENHCd%2By1OIfliWjfgIBEIA7sX7EZrGOl%2BturzbMxykl2Ku%2Fz8GNo8%2BUXCKoNkzAXAC%2BhjmYEtBaxUa6FchM7cAHUjaPptATk5AAafgAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFg23A8a%2F6KR1zu9nd2SThLAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMLBArhP60KC%2BIcEo9AgEQgDtS0QtHWpp23ZT5jcin03zf72C8O6n2YJt1SHtt%2BzGMiATEqpLqfCTsv1v8ZCfuCmoQraQR0rpCU2XbngAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAXRV4p6gecmj6ngkHjDZz6sAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzvrQZopfGd%2BDuxAAACARCAOxfGFxybrQI2zog4FtxZMGqD9rU%2BKTZxOVZnxj8KzYhxYc6qde8VtNcsij9AG0zv2%2Fsuf1LNI0l%2FubgcAgAAAAAMAAAQAAAAAAAAAAAAAAAAACzrgtNwcgXTNe6sqoVaYt%2F%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKJ4x2kx1krhSAU6uD7LFYLa41M2mzRu40hpnlCsqIljIjDb94el1fcI0yuOGs1Nra9VW3V1JbwmibTegumJdDBUKQ%3D&product=jira)** (production build, eligible for Runs on Atlassian).
 Follow the **[setup and test guide](docs/SETUP.md)** on an isolated test site. Allow about five
-minutes for the core Jira walkthrough. Sample decisions can flag existing and new work across projects.
+minutes for the core Jira walkthrough. Sample decisions apply to Setup's sample tickets, manually
+labeled `precedent-sample` tickets and free-text plan checks. Use that label for older demo tickets.
 Try the optional workflow block before accepting an exception. Rovo and MCP need additional setup.
 
 The [agent skill](skills/precedent/SKILL.md) explains how to check a plan and propose decisions from
