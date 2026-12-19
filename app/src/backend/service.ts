@@ -28,7 +28,9 @@ import { revisionDraft, type RevisionInput } from '../shared/revision';
 import { SAMPLE_DECISIONS } from '../shared/sampleData';
 import { visibleDecisions } from './visibility';
 import {
-  claimFlag,
+  addFlags,
+  hasFlag,
+  withDecisionWrite,
   clearDeepRequest,
   deleteDecision,
   deleteFlagMarkers,
@@ -59,57 +61,33 @@ const fail = (error: string): Failure => ({ ok: false, error });
 
 async function recordEvent(
   decisionIds: string[],
-  type: Extract<DecisionEventType, 'flagged' | 'acknowledged' | 'dismissed'>,
+  type: Extract<DecisionEventType, 'acknowledged' | 'dismissed'>,
   event: { by: string | null; issueKey: string; note?: string },
 ): Promise<void> {
   const at = new Date().toISOString();
   for (const id of decisionIds) {
-    const decision = await getDecision(id);
-    if (!decision) continue;
-    const stats = { ...decision.stats, [type]: decision.stats[type] + 1 };
-    await saveDecision(withEvent({ ...decision, stats }, { at, type, ...event }));
+    await withDecisionWrite(id, async () => {
+      const decision = await getDecision(id);
+      if (!decision) return;
+      const stats = { ...decision.stats, [type]: decision.stats[type] + 1 };
+      await saveDecision(withEvent({ ...decision, stats }, { at, type, ...event }));
+    });
   }
 }
 
-/**
- * The decisions this work item is flagged against for the first time. A marker per
- * decision and work item makes each pair count once, however often the item is rechecked.
- */
-async function claimNewFlags(prev: Verdict | null, next: Verdict, issueKey: string): Promise<string[]> {
-  if (next.status === 'clear') return [];
-  const before = new Set(prev && prev.status !== 'clear' ? prev.conflicts.map((c) => c.decisionId) : []);
-  const candidates = next.conflicts.map((c) => c.decisionId).filter((id) => !before.has(id));
-  const claimed = await Promise.all(candidates.map((id) => claimFlag(id, issueKey)));
-  return candidates.filter((_, i) => claimed[i]);
+/** Retry missing markers even if Jira already saved the verdict on a previous attempt. */
+async function unrecordedFlags(next: Verdict, issueKey: string): Promise<string[]> {
+  const ids = next.conflicts.map((c) => c.decisionId);
+  const seen = await Promise.all(ids.map((id) => hasFlag(id, issueKey)));
+  return ids.filter((_, i) => !seen[i]);
 }
 
-/** Counts a decision as "flagged" the first time a work item is flagged against it. */
-async function recordNewFlags(prev: Verdict | null, next: Verdict, issueKey: string, by: string | null, note: string) {
-  const fresh = await claimNewFlags(prev, next, issueKey);
-  if (fresh.length > 0) await recordEvent(fresh, 'flagged', { by, issueKey, note });
-}
-
-/**
- * Records the flags found by a batch recheck with one write per decision. Rechecks run in
- * parallel, and separate read-modify-writes of one decision would lose counts and events.
- */
 async function recordFlagBatch(flags: Array<{ decisionId: string; issueKey: string }>): Promise<void> {
   const byDecision = new Map<string, string[]>();
   for (const { decisionId, issueKey } of flags) {
     byDecision.set(decisionId, [...(byDecision.get(decisionId) ?? []), issueKey]);
   }
-  const at = new Date().toISOString();
-  await Promise.all(
-    [...byDecision].map(async ([id, issueKeys]) => {
-      const decision = await getDecision(id);
-      if (!decision) return;
-      let next: Decision = { ...decision, stats: { ...decision.stats, flagged: decision.stats.flagged + issueKeys.length } };
-      for (const issueKey of issueKeys) {
-        next = withEvent(next, { at, type: 'flagged', by: null, issueKey, note: 'Instant check' });
-      }
-      await saveDecision(next);
-    }),
-  );
+  await Promise.all([...byDecision].map(([id, keys]) => addFlags(id, keys, null, 'Instant check')));
 }
 
 // ---------------------------------------------------------------------------
@@ -161,17 +139,17 @@ export async function checkIssue(
   const related = result.related.map((m) => ({ decisionId: m.decision.id, title: m.decision.title }));
   const next = nextInstantVerdict(prev, { textHash: hashText(issue.value.text), likely, related, now: new Date() });
 
-  let newFlags: string[] = [];
-  if (!sameVerdict(stored, next)) {
+  const unchanged = sameVerdict(stored, next);
+  if (!unchanged) {
     let written = await writeVerdict(issueKey, next, 'app');
     if (!written.ok && readAs === 'user') written = await writeVerdict(issueKey, next, 'user');
     if (!written.ok) return fail(`${written.error} The workflow still uses the last saved check. Try again.`);
-    newFlags = await claimNewFlags(stored, next, issueKey);
-    if (!options.deferFlags && newFlags.length > 0) {
-      await recordEvent(newFlags, 'flagged', { by: null, issueKey, note: 'Instant check' });
-    }
   }
-  const verdict = stored && sameVerdict(stored, next) ? stored : next;
+  const newFlags = await unrecordedFlags(next, issueKey);
+  if (!options.deferFlags) {
+    await recordFlagBatch(newFlags.map((decisionId) => ({ decisionId, issueKey })));
+  }
+  const verdict = stored && unchanged ? stored : next;
   return { ok: true, check: { issue: issue.value, verdict, decisions, samplesExcluded: decisions.length < register.length }, newFlags };
 }
 
@@ -232,7 +210,8 @@ export async function saveDeepVerdict(
   });
   const written = await writeVerdict(issueKey, next, 'user');
   if (!written.ok) return fail(`${written.error} Saving a verdict needs permission to edit the work item.`);
-  await recordNewFlags(prev, next, issueKey, accountId, 'Rovo deep check');
+  const flags = await unrecordedFlags(next, issueKey);
+  await Promise.all(flags.map((id) => addFlags(id, [issueKey], accountId, 'Rovo deep check')));
   await clearDeepRequest(issueKey).catch(() => undefined);
   const cleared = clearedByDeep(prev, next);
   if (cleared.length > 0) {
@@ -294,23 +273,25 @@ export async function recordAgentException(
 ): Promise<{ ok: true; decision: Decision } | Failure> {
   const parsed = parseAgentException(raw);
   if (!parsed.ok) return parsed;
-  const decision = await getDecision(parsed.decisionId);
-  if (!decision) return fail(`${parsed.decisionId} is not in the decision register.`);
-  if (decision.status !== 'Active') {
-    return fail(`${decision.id} is ${decision.status}, so it guards nothing and needs no exception.`);
-  }
-  const updated = withEvent(
-    { ...decision, stats: { ...decision.stats, acknowledged: decision.stats.acknowledged + 1 } },
-    {
-      at: new Date().toISOString(),
-      type: 'agent-exception',
-      by: accountId,
-      issueKey: parsed.workItemKey ?? undefined,
-      note: parsed.note,
-    },
-  );
-  await saveDecision(updated);
-  return { ok: true, decision: updated };
+  return withDecisionWrite(parsed.decisionId, async () => {
+    const decision = await getDecision(parsed.decisionId);
+    if (!decision) return fail(`${parsed.decisionId} is not in the decision register.`);
+    if (decision.status !== 'Active') {
+      return fail(`${decision.id} is ${decision.status}, so it guards nothing and needs no exception.`);
+    }
+    const updated = withEvent(
+      { ...decision, stats: { ...decision.stats, acknowledged: decision.stats.acknowledged + 1 } },
+      {
+        at: new Date().toISOString(),
+        type: 'agent-exception',
+        by: accountId,
+        issueKey: parsed.workItemKey ?? undefined,
+        note: parsed.note,
+      },
+    );
+    await saveDecision(updated);
+    return { ok: true, decision: updated };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -318,15 +299,17 @@ export async function recordAgentException(
 // ---------------------------------------------------------------------------
 
 async function supersede(oldId: string, newId: string, accountId: string | null): Promise<void> {
-  const old = await getDecision(oldId);
-  if (!old || old.status === 'Superseded') return;
-  const at = new Date().toISOString();
-  await saveDecision(
-    withEvent(
-      { ...old, status: 'Superseded', supersededById: newId, updatedAt: at },
-      { at, type: 'superseded', by: accountId, note: `Replaced by ${newId}` },
-    ),
-  );
+  return withDecisionWrite(oldId, async () => {
+    const old = await getDecision(oldId);
+    if (!old || old.status === 'Superseded') return;
+    const at = new Date().toISOString();
+    await saveDecision(
+      withEvent(
+        { ...old, status: 'Superseded', supersededById: newId, updatedAt: at },
+        { at, type: 'superseded', by: accountId, note: `Replaced by ${newId}` },
+      ),
+    );
+  });
 }
 
 export async function createDecision(
@@ -364,19 +347,21 @@ export async function updateDecision(
   accountId: string | null,
   siteUrl?: string | null,
 ): Promise<{ ok: true; decision: Decision } | Failure> {
-  const current = await getDecision(id);
-  if (!current) return fail(`${id} is not in the register.`);
-  // The replacement link is set at creation. An inbox edit must keep the same predecessor.
-  const parsed = normalizeDraft({ ...raw, supersedesId: current.supersedesId });
-  if (!parsed.ok) return parsed;
-  if (current.sourceUrls.length) {
-    const [visible] = await visibleDecisions([current], siteUrl);
-    if (visible.sourcesRestricted) parsed.draft.sourceUrls = current.sourceUrls;
-  }
-  const at = new Date().toISOString();
-  const updated = withEvent({ ...current, ...parsed.draft, updatedAt: at }, { at, type: 'edited', by: accountId });
-  await saveDecision(updated);
-  return { ok: true, decision: updated };
+  return withDecisionWrite(id, async () => {
+    const current = await getDecision(id);
+    if (!current) return fail(`${id} is not in the register.`);
+    // The replacement link is set at creation. An inbox edit must keep the same predecessor.
+    const parsed = normalizeDraft({ ...raw, supersedesId: current.supersedesId });
+    if (!parsed.ok) return parsed;
+    if (current.sourceUrls.length) {
+      const [visible] = await visibleDecisions([current], siteUrl);
+      if (visible.sourcesRestricted) parsed.draft.sourceUrls = current.sourceUrls;
+    }
+    const at = new Date().toISOString();
+    const updated = withEvent({ ...current, ...parsed.draft, updatedAt: at }, { at, type: 'edited', by: accountId });
+    await saveDecision(updated);
+    return { ok: true, decision: updated };
+  });
 }
 
 export type StatusAction = 'approve' | 'revoke';
@@ -386,25 +371,27 @@ export async function changeDecisionStatus(
   action: StatusAction,
   accountId: string | null,
 ): Promise<{ ok: true; decision: Decision } | Failure> {
-  const current = await getDecision(id);
-  if (!current) return fail(`${id} is not in the register.`);
-  const at = new Date().toISOString();
+  return withDecisionWrite(id, async () => {
+    const current = await getDecision(id);
+    if (!current) return fail(`${id} is not in the register.`);
+    const at = new Date().toISOString();
 
-  if (action === 'approve') {
-    if (current.status !== 'Proposed') return fail(`${id} is ${current.status}, not Proposed.`);
-    const approved = withEvent(
-      { ...current, status: 'Active', decidedOn: current.decidedOn ?? at.slice(0, 10), updatedAt: at },
-      { at, type: 'approved', by: accountId },
-    );
-    await saveDecision(approved);
-    if (approved.supersedesId) await supersede(approved.supersedesId, approved.id, accountId);
-    return { ok: true, decision: approved };
-  }
+    if (action === 'approve') {
+      if (current.status !== 'Proposed') return fail(`${id} is ${current.status}, not Proposed.`);
+      const approved = withEvent(
+        { ...current, status: 'Active', decidedOn: current.decidedOn ?? at.slice(0, 10), updatedAt: at },
+        { at, type: 'approved', by: accountId },
+      );
+      await saveDecision(approved);
+      if (approved.supersedesId) await supersede(approved.supersedesId, approved.id, accountId);
+      return { ok: true, decision: approved };
+    }
 
-  if (current.status === 'Revoked') return fail(`${id} is already revoked.`);
-  const revoked = withEvent({ ...current, status: 'Revoked', updatedAt: at }, { at, type: 'revoked', by: accountId });
-  await saveDecision(revoked);
-  return { ok: true, decision: revoked };
+    if (current.status === 'Revoked') return fail(`${id} is already revoked.`);
+    const revoked = withEvent({ ...current, status: 'Revoked', updatedAt: at }, { at, type: 'revoked', by: accountId });
+    await saveDecision(revoked);
+    return { ok: true, decision: revoked };
+  });
 }
 
 /**
@@ -427,18 +414,20 @@ export async function proposeRevision(
   if (!draft.ok) return draft;
   const created = await createDecision(draft.raw, { accountId: options.accountId, origin: 'human', status: 'Proposed' });
   if (!created.ok) return created;
-  const latest = await getDecision(id);
-  if (latest) {
-    await saveDecision(
-      withEvent(latest, {
-        at: new Date().toISOString(),
-        type: 'change-proposed',
-        by: options.accountId,
-        issueKey: options.issueKey ?? undefined,
-        note: `${created.decision.id} proposes a change`,
-      }),
-    );
-  }
+  await withDecisionWrite(id, async () => {
+    const latest = await getDecision(id);
+    if (latest) {
+      await saveDecision(
+        withEvent(latest, {
+          at: new Date().toISOString(),
+          type: 'change-proposed',
+          by: options.accountId,
+          issueKey: options.issueKey ?? undefined,
+          note: `${created.decision.id} proposes a change`,
+        }),
+      );
+    }
+  });
   return created;
 }
 
@@ -524,7 +513,9 @@ type Removal = { ok: true; count: number; recheck: RecheckSummary };
 /** Deletes decisions, then rechecks the open conflicts that cited them so no work item stays blocked. */
 async function deleteDecisions(decisions: Decision[]): Promise<Removal> {
   for (const decision of decisions) {
-    await Promise.all([deleteDecision(decision.id), deleteFlagMarkers(decision.id)]);
+    await withDecisionWrite(decision.id, async () => {
+      await Promise.all([deleteDecision(decision.id), deleteFlagMarkers(decision.id)]);
+    });
   }
   const recheck = await recheckWorkItems({ citing: decisions.map((d) => d.id) });
   return { ok: true, count: decisions.length, recheck };

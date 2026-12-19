@@ -17,6 +17,7 @@ vi.mock('@forge/resolver', () => ({
 }));
 
 const kv = new Map<string, unknown>();
+let failTransaction = false;
 vi.mock('@forge/kvs', () => ({
   WhereConditions: { beginsWith: (prefix: string) => prefix },
   kvs: {
@@ -39,7 +40,10 @@ vi.mock('@forge/kvs', () => ({
       const writes = new Map<string, unknown>();
       return {
         set(key: string, value: unknown) { writes.set(key, structuredClone(value)); return this; },
-        async execute() { writes.forEach((value, key) => kv.set(key, value)); },
+        async execute() {
+          if (failTransaction) throw new Error('Simulated transaction failure');
+          writes.forEach((value, key) => kv.set(key, value));
+        },
       };
     },
   },
@@ -116,6 +120,7 @@ const confirm = (reviewId: unknown, issueKey = 'DEMO-1', actor = context) =>
 
 beforeEach(async () => {
   kv.clear();
+  failTransaction = false;
   verdicts.clear();
   tickets.clear();
   denied.clear();
@@ -268,5 +273,42 @@ describe('register history visibility', () => {
     expect(JSON.stringify(await getDecisionAction({ decisionId: 'DEC-7' }))).not.toContain('DEMO-1');
     await handlers.saveDecision({ context, payload: { id: 'DEC-7', fields: { ...filtered, rationale: 'A better rationale' } } });
     expect((await original()).sourceUrls).toContain(link);
+  });
+});
+
+describe('decision activity under concurrent writes', () => {
+  it('preserves both first flags, a simultaneous edit and only one flag for duplicate deliveries', async () => {
+    add('DEMO-2');
+    const decision = await original();
+    await Promise.all([
+      checkIssue('DEMO-1', 'app'), checkIssue('DEMO-2', 'user'), checkIssue('DEMO-1', 'user'),
+      updateDecision('DEC-7', { ...decision, rationale: 'Edited while two checks ran.' }, 'owner'),
+    ]);
+    const after = await original();
+    expect(after.stats.flagged).toBe(2);
+    expect(after.rationale).toBe('Edited while two checks ran.');
+    expect(after.history.filter((e) => e.type === 'flagged').map((e) => e.issueKey).sort()).toEqual(['DEMO-1', 'DEMO-2']);
+    expect(after.history.some((e) => e.type === 'edited')).toBe(true);
+  });
+  it('does not lose an exception or dismissal when they arrive at the same time', async () => {
+    add('DEMO-2');
+    await review();
+    await review('DEMO-2');
+    const from = (key: string) => ({ ...context, extension: { issue: { key } } });
+    await Promise.all([
+      handlers.acknowledge({ context: from('DEMO-1'), payload: { reason: 'Accepted trial' } }),
+      handlers.dismiss({ context: from('DEMO-2'), payload: { decisionId: 'DEC-7' } }),
+    ]);
+    expect((await original()).stats).toEqual({ flagged: 2, acknowledged: 1, dismissed: 1 });
+  });
+  it('does not strand a marker if a flag transaction fails and a later check retries', async () => {
+    failTransaction = true;
+    await checkIssue('DEMO-1', 'user').catch(() => undefined);
+    expect((await original()).stats.flagged).toBe(0);
+    expect(kv.has('flagged:DEC-7:DEMO-1')).toBe(false);
+    failTransaction = false;
+    await checkIssue('DEMO-1', 'user');
+    expect((await original()).stats.flagged).toBe(1);
+    expect(kv.has('flagged:DEC-7:DEMO-1')).toBe(true);
   });
 });

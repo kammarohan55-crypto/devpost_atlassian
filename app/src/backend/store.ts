@@ -4,12 +4,39 @@
 import { kvs, WhereConditions } from '@forge/kvs';
 import type { Decision } from '../shared/types';
 import { decisionNumber } from '../shared/text';
-import { upgradeDecision } from '../shared/decisionFactory';
+import { upgradeDecision, withEvent } from '../shared/decisionFactory';
 
 const DECISION_PREFIX = 'decision:';
 const COUNTER_KEY = 'meta:next-decision-number';
 
 const keyFor = (id: string) => `${DECISION_PREFIX}${id}`;
+
+// An invocation-local mutex cannot coordinate Forge workers. Acquire a conditional
+// KVS key before reading a decision for update. Each window outlives the 25s
+// invocation. Check its predecessor for a writer spanning the minute boundary.
+// Rotating keys bounds recovery after a crash even if TTL cleanup is delayed.
+export async function withDecisionWrite<T>(id: string, write: () => Promise<T>): Promise<T> {
+  const slot = () => Math.floor(Date.now() / 60_000);
+  const lock = (minute: number) => `write:${id}:${minute}`;
+  for (let attempt = 0; attempt < 7; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, Math.min(30 * 2 ** attempt, 300) + Math.random() * 40));
+    const minute = slot();
+    const key = lock(minute);
+    try {
+      await kvs.set(key, true, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 3, unit: 'MINUTES' } });
+    } catch (error) {
+      if (attempt === 6) throw error;
+      continue;
+    }
+    try {
+      if (slot() !== minute || await kvs.get(lock(minute - 1))) continue;
+      return await write();
+    } finally {
+      await kvs.delete(key);
+    }
+  }
+  throw new Error('This decision is being updated. Try again in a moment.');
+}
 
 export async function listDecisions(): Promise<Decision[]> {
   const out: Decision[] = [];
@@ -72,14 +99,31 @@ export async function insertSampleDecisions(decisions: Decision[]): Promise<void
 // "flagged" health even when the trigger, the panel and the lozenge check it at the same time.
 const FLAG_PREFIX = 'flagged:';
 
-/** True the first time this work item is flagged against this decision. */
-export async function claimFlag(decisionId: string, issueKey: string): Promise<boolean> {
-  try {
-    await kvs.set(`${FLAG_PREFIX}${decisionId}:${issueKey}`, true, { keyPolicy: 'FAIL_IF_EXISTS' });
-    return true;
-  } catch {
-    return false;
-  }
+const flagKey = (id: string, issueKey: string) => `${FLAG_PREFIX}${id}:${issueKey}`;
+
+export async function hasFlag(id: string, issueKey: string): Promise<boolean> {
+  return (await kvs.get(flagKey(id, issueKey))) === true;
+}
+
+// One transaction per decision. The largest batch uses 20 markers plus one record.
+// Verify markers inside the lock so concurrent trigger and panel checks count once.
+export async function addFlags(id: string, issueKeys: string[], by: string | null, note: string): Promise<void> {
+  await withDecisionWrite(id, async () => {
+    const decision = await getDecision(id);
+    if (!decision) return;
+    const keys = [...new Set(issueKeys)];
+    const seen = await Promise.all(keys.map((key) => hasFlag(id, key)));
+    const fresh = keys.filter((_, i) => !seen[i]);
+    if (!fresh.length) return;
+    const tx = kvs.transact();
+    const at = new Date().toISOString();
+    let next = { ...decision, stats: { ...decision.stats, flagged: decision.stats.flagged + fresh.length } };
+    for (const issueKey of fresh) {
+      next = withEvent(next, { at, type: 'flagged', issueKey, by, note });
+      tx.set(flagKey(id, issueKey), true);
+    }
+    await tx.set(keyFor(id), next).execute();
+  });
 }
 
 /** Deletes a decision's flag markers, so a later decision with the same id starts at zero. */

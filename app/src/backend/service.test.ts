@@ -19,7 +19,9 @@ vi.mock('./store', () => ({
     register.set(decision.id, decision);
     return decision;
   },
-  claimFlag: async () => true,
+  withDecisionWrite: async (_id: string, write: () => Promise<unknown>) => write(),
+  addFlags: async () => {},
+  hasFlag: async () => false,
   clearDeepRequest: async () => {},
 }));
 
