@@ -36,8 +36,9 @@ The instant check matches rejected alternatives and watch terms without calling 
 | Move the session store to MongoDB | The plan introduces a database DEC-7 rejected. |
 | Remove the leftover MongoDB driver from billing-service | The cleanup follows DEC-7 even though it mentions MongoDB. |
 
-Open the **Move** ticket. In the right column under **Apps**, the **Precedent** row should show
-**Likely conflict**. Expand it to see the match, owner and rationale. Leave **Remove** untouched for step 5.
+Open the **Move** ticket and scroll down the right column. Depending on the Jira layout, **Precedent**
+appears under **Apps** or just below **Automation**. Its row should show **Likely conflict**.
+Expand it to see the match, owner and rationale. Leave **Remove** untouched for step 5.
 
 If the project list is empty or creation fails, see [Troubleshooting](#troubleshooting).
 For manual tests, create tasks with those titles and add the Jira label `precedent-sample` to both.
@@ -64,10 +65,10 @@ Open **Remove** and expand **Precedent**. Expect **Likely conflict** again.
 - **With Rovo** select **Deep check with Rovo**. The Precedent agent should recognize that removing the
   driver agrees with DEC-7. Review **Save decision verdict** and select **Confirm selected** if correct.
   Check Jira for **Clear**, **Deep check by Rovo** and the explanation. Reopen the panel if chat collapsed it.
-- **Without Rovo** the panel explains why Deep check is hidden. Choose **Not a conflict** to dismiss DEC-7
-  for this ticket. The instant check, exception and optional workflow rule still work.
+- **Without Rovo** choose **Not a conflict** on the DEC-7 card. Check for **Clear** and
+  **Marked not a conflict** on this ticket. The instant check, exception and optional workflow rule still work.
 
-If chat does not open, widen the browser to about 1280 pixels or more. Alternatively open **Ask Rovo**,
+If Rovo is on and chat does not open, widen the browser to about 1280 pixels or more. Alternatively open **Ask Rovo**,
 choose **Precedent** and ask “Deep check KEY against our decisions and save the verdict.” Substitute the
 cleanup ticket's key. The agent supplies a **Review reference**. Leave it unchanged. If the ticket,
 active decisions or saved verdict change before confirmation, start a fresh Deep check.

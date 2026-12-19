@@ -163,9 +163,17 @@ const SetupPanel = (props: {
 
       <Step title="2. See it on a work item">
         <Text>
-          Create two test tickets. Try the workflow block on the migration before accepting an exception.
-          Use Deep check on the driver cleanup. For a manual test, add the label precedent-sample to a test ticket.
+          Create two test tickets and expand Precedent in the right column of each. If you configured the workflow
+          block, try it on the migration before accepting an exception.
         </Text>
+        {rovoOn !== null ? (
+          <Text>
+            {rovoOn
+              ? 'On the driver cleanup ticket, select “Deep check with Rovo”.'
+              : 'On the driver cleanup ticket, select “Not a conflict” for DEC-7.'}
+          </Text>
+        ) : null}
+        <Text size="small">To test your own ticket, add the label precedent-sample.</Text>
         {setup.projectError ? (
           <SectionMessage appearance="warning" title="Project lookup failed">
             <Text>{setup.projectError}</Text>
@@ -206,7 +214,7 @@ const SetupPanel = (props: {
       </Step>
 
       <Step
-        title="3. Deep check with Rovo"
+        title="3. Review the driver cleanup"
         right={
           rovoOn === null ? null : (
             <Lozenge appearance={rovoOn ? 'success' : 'moved'}>{rovoOn ? 'Rovo is on' : 'Rovo is off'}</Lozenge>
@@ -214,10 +222,15 @@ const SetupPanel = (props: {
         }
       >
         <Text>
-          On a flagged work item, Deep check with Rovo asks the Precedent agent to judge each candidate decision and save
-          a verdict. Keyword matches can be wrong; the agent can tell "migrate to MongoDB" from "remove the MongoDB
-          driver". Without Rovo, everything else still works.
+          Both tickets mention MongoDB. Removing an unused driver follows DEC-7, so the cleanup is a false alarm.
         </Text>
+        {rovoOn !== null ? (
+          <Text>
+            {rovoOn
+              ? 'Review the verdict in Rovo. If it is correct, choose “Confirm selected” and check that the ticket shows “Clear”.'
+              : 'After you dismiss the flag, check that the ticket shows “Clear” and “Marked not a conflict”.'}
+          </Text>
+        ) : null}
       </Step>
 
       <Step title="4. Block risky transitions (optional)">
