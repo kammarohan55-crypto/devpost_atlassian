@@ -10,6 +10,9 @@ Both tickets mention the same database. Only one contradicts the team's decision
 Precedent brings that decision and its rationale into Jira, Rovo chat and an AI coding agent's plan.
 Built on Forge for [Codegeist 2026](https://codegeist2026.devpost.com/) in Apps for Software Teams.
 
+**Judges:** install from [Try it](#try-it), then follow the [setup and test guide](docs/SETUP.md).
+The core Jira walkthrough takes about five minutes and works without Rovo.
+
 ## What it does
 
 | Where | What happens |
@@ -93,6 +96,8 @@ cd app
 npm ci
 npm test          # Vitest covers shared logic and service flows with simulated Jira and storage
 npm run typecheck
+forge login
+forge register    # once, in a fork: gives your copy its own app ID
 forge lint
 forge deploy -e development
 forge install -e development --site <your-site>.atlassian.net --product jira
