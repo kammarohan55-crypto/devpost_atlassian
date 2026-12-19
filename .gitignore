@@ -12,6 +12,10 @@ notes/
 .codex/
 .claude/settings.local.json
 
+# Local icon generator and alternate export
+/scripts/make_icon.py
+/docs/assets/precedent-icon-256.png
+
 # Dependencies and build output
 node_modules/
 dist/

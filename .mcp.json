@@ -1,9 +1,5 @@
 {
   "mcpServers": {
-    "atlassian": {
-      "type": "http",
-      "url": "https://mcp.atlassian.com/v2/mcp"
-    },
     "precedent": {
       "type": "http",
       "url": "https://mcp.atlassian.com/forge/10c81e9c-6e01-4e2a-a3e2-507001711913"

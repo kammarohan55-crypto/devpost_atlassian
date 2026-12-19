@@ -1,7 +1,11 @@
 # Precedent setup and test guide
 
-**Allow about five minutes for the core Jira demo.** Steps 1–4 show a likely conflict and a reasoned
-exception. Rovo, workflow changes and an MCP client are optional and take extra setup.
+[Watch the 2:53 demo](https://youtu.be/B713eFt0B_U) · [Jira setup](#1-install) · [Workflow rule](#configure-the-guardrail) · [MCP setup](#7-check-a-plan-over-mcp-optional) · [Troubleshooting](#troubleshooting)
+
+**Allow about five minutes for steps 1–4.** Steps 5–6 show how to dismiss a false alarm and verify
+both outcomes. Rovo, workflow changes and an MCP client are optional and take extra setup.
+Without admin access, you can [run the tests locally](../README.md#run-the-tests) or follow the
+[code and test links](../README.md#how-it-works) alongside the demo.
 
 **Choose a test site.** You'll need a Jira Cloud site admin to install the app, a Jira administrator
 to load the sample, and a project where you can create and edit tasks. One person can have all three
@@ -14,7 +18,7 @@ permissions. Use a company-managed test project if you want to try the workflow 
 
 ## 1. Install
 
-1. Open the [install link](https://developer.atlassian.com/console/install/10c81e9c-6e01-4e2a-a3e2-507001711913?signature=AYABeNnNzjuKUPCM3sCN%2Bro1toIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucByZzfVs0pxRzHMLiaLnUG5QAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDENHCd%2By1OIfliWjfgIBEIA7sX7EZrGOl%2BturzbMxykl2Ku%2Fz8GNo8%2BUXCKoNkzAXAC%2BhjmYEtBaxUa6FchM7cAHUjaPptATk5AAafgAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFg23A8a%2F6KR1zu9nd2SThLAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMLBArhP60KC%2BIcEo9AgEQgDtS0QtHWpp23ZT5jcin03zf72C8O6n2YJt1SHtt%2BzGMiATEqpLqfCTsv1v8ZCfuCmoQraQR0rpCU2XbngAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAXRV4p6gecmj6ngkHjDZz6sAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzvrQZopfGd%2BDuxAAACARCAOxfGFxybrQI2zog4FtxZMGqD9rU%2BKTZxOVZnxj8KzYhxYc6qde8VtNcsij9AG0zv2%2Fsuf1LNI0l%2FubgcAgAAAAAMAAAQAAAAAAAAAAAAAAAAACzrgtNwcgXTNe6sqoVaYt%2F%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKJ4x2kx1krhSAU6uD7LFYLa41M2mzRu40hpnlCsqIljIjDb94el1fcI0yuOGs1Nra9VW3V1JbwmibTegumJdDBUKQ%3D&product=jira).
+1. Open the [install link][install].
 2. Pick the test site and select **Install**. Review and accept the requested permissions for Jira work
    item reads and writes and app storage.
 
@@ -28,7 +32,8 @@ permissions. Use a company-managed test project if you want to try the workflow 
 
 ## 3. Compare two tickets
 
-In **Setup**, pick a simple test project and select **Create sample work items**. Keep both new keys.
+In **Setup**, pick a simple test project and select **Create sample work items**. Use the two new
+keys from your site throughout this guide. They will differ from the ones in the demo.
 The instant check matches rejected alternatives and watch terms without calling an AI model.
 
 | Work item | Why the distinction matters |
@@ -38,7 +43,15 @@ The instant check matches rejected alternatives and watch terms without calling 
 
 Open the **Move** ticket and scroll down the right column. Depending on the Jira layout, **Precedent**
 appears under **Apps** or just below **Automation**. Its row should show **Likely conflict**.
-Expand it to see the match, owner and rationale. Leave **Remove** untouched for step 5.
+Expand it to see the match, owner and rationale. Both tickets should match DEC-7.
+Leave the warning on **Remove** open for step 5.
+
+To check the results independently, run this optional JQL query in Jira. Once Jira finishes
+indexing, both new keys should appear in the results.
+
+```jql
+issue.property[precedent-verdict].open = "yes" ORDER BY updated DESC
+```
 
 If the project list is empty or creation fails, see [Troubleshooting](#troubleshooting).
 For manual tests, create tasks with those titles and add the Jira label `precedent-sample` to both.
@@ -81,6 +94,9 @@ Ticket activity can be hidden if Jira cannot verify your access. **Review inbox*
 **Open conflicts** shows up to 50 visible results at a time. Use **Load more conflicts** for the next
 page or **Refresh** after Jira indexes changes.
 
+If you ran the [JQL query in step 3](#3-compare-two-tickets), run it again. Both keys should
+disappear after resolution and indexing. Other open conflicts may still appear.
+
 ## 7. Check a plan over MCP (optional)
 
 1. A site or organization admin enables [external MCP access](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/)
@@ -100,9 +116,14 @@ page or **Refresh** after Jira indexes changes.
    > Use only Precedent's check-change tool with changeDescription “Move the session store to MongoDB”.
    > Show the verdict, decision ID and rationale. Stop if it conflicts. Do not edit files or record anything.
 
-   Verify that the tool actually ran and returned **LIKELY_CONFLICT** for **DEC-7**. The exception
-   from step 4 applies only to that Jira ticket. For a second check, substitute “Introduce RabbitMQ
-   for invoice retries” and look for **DEC-4**, the Kafka decision.
+   Open the tool result and check `verdict` and the decision IDs. The exception from step 4 applies
+   only to that Jira ticket. Repeat with the next two plans to [replay the demo](https://youtu.be/B713eFt0B_U?t=115).
+
+| `changeDescription` | `verdict` | What to check in the response |
+| --- | --- | --- |
+| Move the session store to MongoDB | `LIKELY_CONFLICT` | `likelyConflicts` includes DEC-7. |
+| Introduce RabbitMQ for invoice retries | `LIKELY_CONFLICT` | `likelyConflicts` includes DEC-4. |
+| Publish invoice retry events to the existing Kafka topic | `RELATED` | `likelyConflicts` is empty and `relatedDecisions` includes DEC-4. |
 
 For ongoing use, the [agent skill](../skills/precedent/SKILL.md) explains how to check before coding.
 The client decides when to invoke a tool. With explicit permission, `record-exception` logs a plan and
@@ -158,3 +179,5 @@ Use a company-managed test workflow you have permission to edit. A shared workfl
   in place. Continue through the cleanup batches and re-check any remaining blocked tickets.
   **Start over** permanently deletes all decisions and their history, including real records. Neither
   action is required for this walkthrough.
+
+[install]: https://developer.atlassian.com/console/install/10c81e9c-6e01-4e2a-a3e2-507001711913?signature=AYABeNnNzjuKUPCM3sCN%2Bro1toIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucByZzfVs0pxRzHMLiaLnUG5QAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDENHCd%2By1OIfliWjfgIBEIA7sX7EZrGOl%2BturzbMxykl2Ku%2Fz8GNo8%2BUXCKoNkzAXAC%2BhjmYEtBaxUa6FchM7cAHUjaPptATk5AAafgAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFg23A8a%2F6KR1zu9nd2SThLAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMLBArhP60KC%2BIcEo9AgEQgDtS0QtHWpp23ZT5jcin03zf72C8O6n2YJt1SHtt%2BzGMiATEqpLqfCTsv1v8ZCfuCmoQraQR0rpCU2XbngAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAXRV4p6gecmj6ngkHjDZz6sAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzvrQZopfGd%2BDuxAAACARCAOxfGFxybrQI2zog4FtxZMGqD9rU%2BKTZxOVZnxj8KzYhxYc6qde8VtNcsij9AG0zv2%2Fsuf1LNI0l%2FubgcAgAAAAAMAAAQAAAAAAAAAAAAAAAAACzrgtNwcgXTNe6sqoVaYt%2F%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKJ4x2kx1krhSAU6uD7LFYLa41M2mzRu40hpnlCsqIljIjDb94el1fcI0yuOGs1Nra9VW3V1JbwmibTegumJdDBUKQ%3D&product=jira

@@ -72,7 +72,8 @@ user to approve them in Jira under Apps > Precedent > Review inbox.
 1. Install Precedent in Jira, then record decisions or load the sample register (Apps > Precedent > Setup).
 2. A site admin turns on the tools: admin.atlassian.com > Apps > Sites > your site > Connected apps >
    Precedent > Tools.
-3. Add the server. In Claude Code:
+3. In Claude Code, review and approve the Precedent server in this repository's
+   [project configuration](../../.mcp.json). Outside this repository, add it once with
 
    ```bash
    claude mcp add --transport http precedent https://mcp.atlassian.com/forge/10c81e9c-6e01-4e2a-a3e2-507001711913
