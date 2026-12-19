@@ -337,7 +337,8 @@ export async function updateDecision(
 ): Promise<{ ok: true; decision: Decision } | Failure> {
   const current = await getDecision(id);
   if (!current) return fail(`${id} is not in the register.`);
-  const parsed = normalizeDraft(raw);
+  // The replacement link is set at creation. An inbox edit must keep the same predecessor.
+  const parsed = normalizeDraft({ ...raw, supersedesId: current.supersedesId });
   if (!parsed.ok) return parsed;
   const at = new Date().toISOString();
   const updated = withEvent({ ...current, ...parsed.draft, updatedAt: at }, { at, type: 'edited', by: accountId });
