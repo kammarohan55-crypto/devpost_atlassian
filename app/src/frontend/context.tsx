@@ -51,11 +51,12 @@ type StatusResponse =
       activeCount: number;
       registerSize: number;
       samplesExcluded: boolean;
+      warning?: string;
       deepRequestedAt: string | null;
     }
   | { ok: false; error: string };
 
-type Result = { ok: true } | { ok: false; error: string };
+type Result = { ok: true; warning?: string } | { ok: false; error: string };
 type ProposeResult = { ok: true; id: string; supersedesId: string } | { ok: false; error: string };
 
 interface ProposalDraft {
@@ -201,7 +202,10 @@ const App = () => {
     try {
       const result = await call();
       if (!result.ok) setMessage(result.error);
-      else await load();
+      else {
+        if (result.warning) setMessage(result.warning);
+        await load();
+      }
       return result.ok;
     } catch {
       setMessage('Something went wrong. Try again.');
@@ -315,6 +319,7 @@ const App = () => {
   return (
     <Stack space="space.200">
       <Header verdict={verdict} />
+      {state.warning ? <SectionMessage appearance="warning"><Text>{state.warning}</Text></SectionMessage> : null}
 
       {verdict.source === 'deep' && verdict.summary ? (
         <Text>{`Rovo: ${verdict.summary}`}</Text>

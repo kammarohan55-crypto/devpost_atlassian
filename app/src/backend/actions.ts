@@ -217,6 +217,7 @@ export async function saveVerdictAction(payload: ActionPayload, context: unknown
     issueKey,
     status: saved.verdict.status,
     conflicts: saved.verdict.conflicts,
+    warning: saved.warning,
     note: 'The Precedent panel on the work item now shows this verdict.',
   };
 }

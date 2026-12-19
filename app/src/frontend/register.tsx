@@ -57,7 +57,7 @@ interface Setup {
 
 type Flash = { appearance: 'success' | 'error' | 'warning'; text: string; recheck?: RecheckSummary };
 const report = (text: string, recheck?: RecheckSummary): Flash => ({
-  text, recheck, appearance: recheck?.failed || recheck?.next ? 'warning' : 'success',
+  text, recheck, appearance: recheck?.failed || recheck?.next || recheck?.activityIncomplete ? 'warning' : 'success',
 });
 type Result = { ok: true; [key: string]: unknown } | { ok: false; error: string };
 type Filter = 'active' | 'history' | 'all';

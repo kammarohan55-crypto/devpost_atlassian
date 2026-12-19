@@ -18,6 +18,7 @@ export interface RecheckSummary {
   flaggedIds: string[];
   failed: number;
   searchFailed?: boolean;
+  activityIncomplete?: boolean;
   next?: RecheckCursor;
   /** The decisions that left Active or changed. The resolver adds them for the message. */
   decisionIds?: string[];
@@ -49,6 +50,7 @@ export function recheckText(recheck: RecheckSummary | null | undefined, subject?
     text += ` ${plural(flagged, 'open work item')} already contradict${one ? 's' : ''} ${ids} and ${one ? 'is' : 'are'} now flagged.`;
   }
   if (failed > 0) text += ` ${plural(failed, 'work item')} could not be checked.`;
+  if (recheck.activityIncomplete) text += ' Some activity could not be recorded.';
   if (recheck.searchFailed) text += ' Jira search failed. Retry the search to check remaining work.';
   else if (recheck.next) text += ' More work may remain. Continue to check the next batch.';
   return text;

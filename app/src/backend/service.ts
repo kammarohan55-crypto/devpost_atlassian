@@ -54,6 +54,18 @@ export type { RecheckSummary } from '../shared/recheck';
 
 export type Failure = { ok: false; error: string };
 const fail = (error: string): Failure => ({ ok: false, error });
+type SavedVerdict = { ok: true; verdict: Verdict; warning?: string } | Failure;
+
+// Jira and Forge storage cannot share one transaction. Never ask the user to
+// repeat a successful Jira save because the secondary activity write failed.
+async function updateActivity(write: () => Promise<void>): Promise<string | undefined> {
+  try {
+    await write();
+  } catch {
+    console.warn('Could not update decision activity after saving the Jira verdict.');
+    return 'Jira saved the check, but decision activity may be incomplete.';
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Decision health: counters and a short history on each decision
@@ -115,7 +127,7 @@ export async function checkIssue(
   issueKey: string,
   readAs: Actor,
   options: { deferFlags?: boolean } = {},
-): Promise<{ ok: true; check: IssueCheck; newFlags: string[] } | Failure> {
+): Promise<{ ok: true; check: IssueCheck; newFlags: string[]; warning?: string } | Failure> {
   const [issue, register, storedRead] = await Promise.all([
     readIssue(issueKey, readAs),
     listDecisions(),
@@ -145,12 +157,13 @@ export async function checkIssue(
     if (!written.ok && readAs === 'user') written = await writeVerdict(issueKey, next, 'user');
     if (!written.ok) return fail(`${written.error} The workflow still uses the last saved check. Try again.`);
   }
-  const newFlags = await unrecordedFlags(next, issueKey);
-  if (!options.deferFlags) {
-    await recordFlagBatch(newFlags.map((decisionId) => ({ decisionId, issueKey })));
-  }
+  let newFlags: string[] = [];
+  const warning = await updateActivity(async () => {
+    newFlags = await unrecordedFlags(next, issueKey);
+    if (!options.deferFlags) await recordFlagBatch(newFlags.map((decisionId) => ({ decisionId, issueKey })));
+  });
   const verdict = stored && unchanged ? stored : next;
-  return { ok: true, check: { issue: issue.value, verdict, decisions, samplesExcluded: decisions.length < register.length }, newFlags };
+  return { ok: true, check: { issue: issue.value, verdict, decisions, samplesExcluded: decisions.length < register.length }, newFlags, warning };
 }
 
 // A version reference, never an authorization credential. Recompute against fresh reads
@@ -161,7 +174,8 @@ export function reviewIdFor({ issue, decisions, verdict }: Pick<IssueCheck, 'iss
   ]);
   const snapshot = [
     accountId, issue.key, issue.summary, issue.description, issue.labels, policies,
-    verdict.checkedAt, verdict.source, verdict.status, verdict.dismissed, verdict.acknowledgedAt,
+    verdict.source === 'deep' ? verdict.checkedAt : null,
+    verdict.source, verdict.status, verdict.dismissed, verdict.acknowledged, verdict.acknowledgedAt,
     verdict.conflicts.map((c) => c.decisionId),
   ];
   return createHash('sha256').update(JSON.stringify(snapshot)).digest('hex').slice(0, 16);
@@ -172,7 +186,7 @@ export async function saveDeepVerdict(
   issueKey: string,
   input: { reviewId: unknown; status: unknown; conflicts?: unknown; summary?: unknown },
   accountId: string | null,
-): Promise<{ ok: true; verdict: Verdict } | Failure> {
+): Promise<SavedVerdict> {
   const [issue, register, prevRead] = await Promise.all([
     readIssue(issueKey, 'user'),
     listDecisions(),
@@ -210,14 +224,14 @@ export async function saveDeepVerdict(
   });
   const written = await writeVerdict(issueKey, next, 'user');
   if (!written.ok) return fail(`${written.error} Saving a verdict needs permission to edit the work item.`);
-  const flags = await unrecordedFlags(next, issueKey);
-  await Promise.all(flags.map((id) => addFlags(id, [issueKey], accountId, 'Rovo deep check')));
   await clearDeepRequest(issueKey).catch(() => undefined);
-  const cleared = clearedByDeep(prev, next);
-  if (cleared.length > 0) {
+  const warning = await updateActivity(async () => {
+    const flags = await unrecordedFlags(next, issueKey);
+    await Promise.all(flags.map((id) => addFlags(id, [issueKey], accountId, 'Rovo deep check')));
+    const cleared = clearedByDeep(prev, next);
     await recordEvent(cleared, 'dismissed', { by: accountId, issueKey, note: 'Cleared by a Rovo deep check' });
-  }
-  return { ok: true, verdict: next };
+  });
+  return { ok: true, verdict: next, warning };
 }
 
 /** A person accepts the conflict as a deliberate exception, with a reason. */
@@ -225,7 +239,7 @@ export async function acknowledgeIssue(
   issueKey: string,
   reason: unknown,
   accountId: string | null,
-): Promise<{ ok: true; verdict: Verdict } | Failure> {
+): Promise<SavedVerdict> {
   const why = typeof reason === 'string' ? reason.trim() : '';
   if (why.length < 3) return fail('Say why this exception is fine (at least a few words).');
   const read = await readVerdict(issueKey, 'user');
@@ -235,12 +249,12 @@ export async function acknowledgeIssue(
   const next = acknowledgeVerdict(prev, { by: accountId, reason: why, now: new Date() });
   const written = await writeVerdict(issueKey, next, 'user');
   if (!written.ok) return fail('You need permission to edit this work item to acknowledge the conflict.');
-  await recordEvent(
+  const warning = await updateActivity(() => recordEvent(
     next.conflicts.map((c) => c.decisionId),
     'acknowledged',
     { by: accountId, issueKey, note: why.slice(0, 200) },
-  );
-  return { ok: true, verdict: next };
+  ));
+  return { ok: true, verdict: next, warning };
 }
 
 /** A person says one flagged decision does not apply to this work item. */
@@ -248,7 +262,7 @@ export async function dismissForIssue(
   issueKey: string,
   decisionId: unknown,
   accountId: string | null,
-): Promise<{ ok: true; verdict: Verdict } | Failure> {
+): Promise<SavedVerdict> {
   const id = normaliseDecisionId(decisionId);
   if (!id) return fail('Pick a decision to dismiss.');
   const read = await readVerdict(issueKey, 'user');
@@ -258,8 +272,8 @@ export async function dismissForIssue(
   const next = dismissInVerdict(prev, id);
   const written = await writeVerdict(issueKey, next, 'user');
   if (!written.ok) return fail('You need permission to edit this work item to dismiss a conflict.');
-  await recordEvent([id], 'dismissed', { by: accountId, issueKey });
-  return { ok: true, verdict: next };
+  const warning = await updateActivity(() => recordEvent([id], 'dismissed', { by: accountId, issueKey }));
+  return { ok: true, verdict: next, warning };
 }
 
 /**
@@ -490,6 +504,7 @@ export async function recheckWorkItems(change: { citing?: string[]; mentioning?:
         summary.failed += 1;
         return;
       }
+      if (result.warning) summary.activityIncomplete = true;
       flags.push(...result.newFlags.map((decisionId) => ({ decisionId, issueKey: key })));
       const verdict = result.check.verdict;
       if (citingSet.has(key)) {
@@ -504,7 +519,7 @@ export async function recheckWorkItems(change: { citing?: string[]; mentioning?:
       }
     });
   }
-  await recordFlagBatch(flags);
+  if (await updateActivity(() => recordFlagBatch(flags))) summary.activityIncomplete = true;
   summary.flaggedIds = [...flaggedIds].sort((a, b) => decisionNumber(a) - decisionNumber(b));
   return summary;
 }

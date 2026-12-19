@@ -62,6 +62,7 @@ resolver.define('getIssueStatus', async ({ context }) => {
     activeCount: decisions.filter((d) => d.status === 'Active').length,
     registerSize: decisions.length,
     samplesExcluded: checked.check.samplesExcluded,
+    warning: checked.warning,
     deepRequestedAt,
   };
 });

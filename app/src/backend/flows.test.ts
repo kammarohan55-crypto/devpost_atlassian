@@ -19,11 +19,13 @@ vi.mock('@forge/resolver', () => ({
 
 const kv = new Map<string, unknown>();
 let failTransaction = false;
+let failHistory = false;
 vi.mock('@forge/kvs', () => ({
   WhereConditions: { beginsWith: (prefix: string) => prefix },
   kvs: {
     get: async (key: string) => structuredClone(kv.get(key)),
     set: async (key: string, value: unknown, options?: { keyPolicy?: string }) => {
+      if (failHistory && key.startsWith('decision:')) throw new Error('Simulated history write failure');
       if (options?.keyPolicy === 'FAIL_IF_EXISTS' && kv.has(key)) throw new Error('Key already exists');
       kv.set(key, structuredClone(value));
     },
@@ -123,6 +125,7 @@ const confirm = (reviewId: unknown, issueKey = 'DEMO-1', actor = context) =>
 beforeEach(async () => {
   kv.clear();
   failTransaction = false;
+  failHistory = false;
   verdicts.clear();
   tickets.clear();
   denied.clear();
@@ -134,6 +137,18 @@ beforeEach(async () => {
 });
 
 describe('Rovo read and confirmation', () => {
+  it('accepts an unchanged instant result saved concurrently with a different timestamp', async () => {
+    const { reviewId } = await review();
+    const previous = verdicts.get('DEMO-1')!;
+    verdicts.set('DEMO-1', { ...previous, checkedAt: new Date(Date.parse(previous.checkedAt) + 25).toISOString() });
+    expect(await confirm(reviewId)).toMatchObject({ saved: true });
+  });
+  it('reports the saved verdict separately if activity cannot be recorded', async () => {
+    const { reviewId } = await review();
+    failHistory = true;
+    expect(await confirm(reviewId)).toMatchObject({ saved: true, warning: expect.stringMatching(/activity/i) });
+    expect(verdicts.get('DEMO-1')?.status).toBe('clear');
+  });
   it('returns a short review reference that works for the reviewed ticket', async () => {
     const { reviewId } = await review();
     expect(reviewId).toMatch(/^[a-f0-9]{16}$/);
@@ -305,7 +320,7 @@ describe('decision activity under concurrent writes', () => {
   });
   it('does not strand a marker if a flag transaction fails and a later check retries', async () => {
     failTransaction = true;
-    await checkIssue('DEMO-1', 'user').catch(() => undefined);
+    expect(await checkIssue('DEMO-1', 'user')).toMatchObject({ ok: true, warning: expect.stringMatching(/activity/i) });
     expect((await original()).stats.flagged).toBe(0);
     expect(kv.has('flagged:DEC-7:DEMO-1')).toBe(false);
     failTransaction = false;
