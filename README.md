@@ -74,6 +74,18 @@ The [agent skill](skills/precedent/SKILL.md) explains how to check a plan and pr
 [architecture decision records](docs/decisions/README.md). Start with the read-only MCP example in
 [step 7](docs/SETUP.md#7-check-a-plan-over-mcp-optional).
 
+## Repo map
+
+| Path | Contents |
+| --- | --- |
+| [`app/`](app) | The Forge app: `manifest.yml`, backend and Rovo actions in `src/backend/`, UI Kit screens in `src/frontend/`, pure logic and Vitest tests in `src/shared/` |
+| [`docs/SETUP.md`](docs/SETUP.md) | Setup and test guide for judges |
+| [`docs/decisions/`](docs/decisions/README.md) | Precedent's own architecture decision records, ready to import over MCP |
+| [`skills/precedent/`](skills/precedent/SKILL.md) | Agent skill for coding agents that use the Precedent MCP server |
+| [`scripts/`](scripts) | `make_icon.py` draws the app icon |
+| [`PRIVACY.md`](PRIVACY.md) | What the app stores and who can see it |
+| [`.mcp.json`](.mcp.json) | Connects Claude Code in this repository to the Precedent and Atlassian MCP servers |
+
 ## Develop
 
 ```bash
