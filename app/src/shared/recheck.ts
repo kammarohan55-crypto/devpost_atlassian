@@ -1,6 +1,12 @@
 // What happened to work items after the register changed. The backend counts,
 // the register page says it in a sentence or two.
 
+export interface RecheckCursor {
+  citing: string[];
+  mentioning: string[];
+  token?: string;
+}
+
 export interface RecheckSummary {
   /** Open conflicts with a decision that left Active or changed, checked again. */
   rechecked: number;
@@ -11,6 +17,8 @@ export interface RecheckSummary {
   /** The decisions those work items now conflict with. */
   flaggedIds: string[];
   failed: number;
+  searchFailed?: boolean;
+  next?: RecheckCursor;
   /** The decisions that left Active or changed. The resolver adds them for the message. */
   decisionIds?: string[];
 }
@@ -41,5 +49,7 @@ export function recheckText(recheck: RecheckSummary | null | undefined, subject?
     text += ` ${plural(flagged, 'open work item')} already contradict${one ? 's' : ''} ${ids} and ${one ? 'is' : 'are'} now flagged.`;
   }
   if (failed > 0) text += ` ${plural(failed, 'work item')} could not be checked.`;
+  if (recheck.searchFailed) text += ' Jira search failed. Retry the search to check remaining work.';
+  else if (recheck.next) text += ' More work may remain. Continue to check the next batch.';
   return text;
 }

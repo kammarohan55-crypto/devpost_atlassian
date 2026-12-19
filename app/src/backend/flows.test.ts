@@ -4,6 +4,7 @@ import { checkChangeAction, getDecisionAction, saveVerdictAction } from './actio
 import { checkIssue, loadSampleData, recheckWorkItems, updateDecision } from './service';
 import { getDecision } from './store';
 import { onIssueEvent } from './trigger';
+import { recheckText } from '../shared/recheck';
 import { SAMPLE_ISSUES } from '../shared/sampleData';
 import type { Decision, Verdict } from '../shared/types';
 import './resolvers';
@@ -78,14 +79,15 @@ async function jira(actor: string, url: string, init?: RequestInit) {
   }
   if (url.endsWith('/search/jql')) {
     if (failSearch) return response({}, 503);
-    const keys = [...tickets.keys()].filter((key) => !denied.has(key) &&
+    const allKeys = [...tickets.keys()];
+    const offset = body.nextPageToken ? allKeys.indexOf(body.nextPageToken) + 1 : 0;
+    const keys = allKeys.slice(offset).filter((key) => !denied.has(key) &&
       (!body.jql.includes('.open =') || verdicts.get(key)?.open === 'yes'));
-    const offset = Number(body.nextPageToken ?? 0);
-    const page = keys.slice(offset, offset + body.maxResults);
-    const end = offset + page.length;
+    const page = keys.slice(0, body.maxResults);
+    const end = page.length;
     return response({
       issues: page.map((key) => ({ key, properties: { 'precedent-verdict': verdicts.get(key) } })),
-      nextPageToken: end < keys.length ? String(end) : undefined, isLast: end >= keys.length,
+      nextPageToken: end < keys.length ? page.at(-1) : undefined, isLast: end >= keys.length,
     });
   }
   const key = /\/issue\/([A-Z]+-\d+)/.exec(url)?.[1];
@@ -310,5 +312,55 @@ describe('decision activity under concurrent writes', () => {
     await checkIssue('DEMO-1', 'user');
     expect((await original()).stats.flagged).toBe(1);
     expect(kv.has('flagged:DEC-7:DEMO-1')).toBe(true);
+  });
+});
+
+describe('recheck progress and search boundaries', () => {
+  const resume = async (next: unknown) => (await handlers.continueRecheck({ context, payload: next })).recheck;
+
+  it('pages past 50 rows and clears 51 visible blocks in batches of 20 without touching a hidden ticket', async () => {
+    await review();
+    const fixture = verdicts.get('DEMO-1')!;
+    for (let i = 2; i <= 52; i++) {
+      add('DEMO-' + i);
+      verdicts.set('DEMO-' + i, structuredClone(fixture));
+    }
+    denied.add('DEMO-52');
+    const page = await handlers.openConflicts({ payload: {} });
+    expect(page.rows).toHaveLength(50);
+    expect(page.nextPageToken).toBeTruthy();
+    const last = await handlers.openConflicts({ payload: { nextPageToken: page.nextPageToken } });
+    expect(last.rows.map((r: any) => r.key)).toEqual(['DEMO-51']);
+    const { recheck } = await handlers.changeStatus({ context, payload: { id: 'DEC-7', action: 'revoke' } });
+    expect(recheck.cleared).toBe(20);
+    expect(recheckText(recheck)).toMatch(/more/i);
+    const second = await resume(recheck.next);
+    expect(second.cleared).toBe(20);
+    const third = await resume(second.next);
+    expect(third.cleared).toBe(11);
+    expect(third.next).toBeUndefined();
+    expect([...verdicts.entries()].filter(([, v]) => v.open === 'yes').map(([k]) => k)).toEqual(['DEMO-52']);
+  });
+  it('reports a search failure and resumes without repeating the decision edit', async () => {
+    await review();
+    failSearch = true;
+    const { recheck } = await handlers.changeStatus({ context, payload: { id: 'DEC-7', action: 'revoke' } });
+    expect(recheckText(recheck)).toMatch(/search failed/i);
+    expect(verdicts.get('DEMO-1')?.open).toBe('yes');
+    failSearch = false;
+    expect((await resume(recheck.next)).cleared).toBe(1);
+    expect((await original()).history.filter((e) => e.type === 'revoked')).toHaveLength(1);
+  });
+  it('resumes mention search for a newly active rule after the first 20 matches', async () => {
+    for (let i = 2; i <= 21; i++) add('DEMO-' + i);
+    const { recheck } = await handlers.saveDecision({ context, payload: { fields: {
+      title: 'New rule', statement: 'Use SQL', rejectedAlternatives: ['MongoDB'],
+    } } });
+    expect(recheck.flagged).toBe(20);
+    expect(recheck.next).toBeDefined();
+    const last = await resume(recheck.next);
+    expect(last.flagged).toBe(1);
+    expect(last.next).toBeUndefined();
+    expect((await getDecision('DEC-11'))?.stats.flagged).toBe(21);
   });
 });

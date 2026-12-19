@@ -98,11 +98,13 @@ export interface ConflictRow {
   verdict: Verdict | null;
 }
 
+type SearchPage<T> = JiraResult<T[]> & { nextPageToken?: string };
+
 /**
  * Work items with an unresolved conflict, through the JQL index on the verdict property.
  * With decision ids, only the items that cite one of them (decisionIdsText holds "DEC7 DEC3").
  */
-export async function searchOpenConflicts(decisionIds: string[] = []): Promise<JiraResult<ConflictRow[]>> {
+export async function searchOpenConflicts(decisionIds: string[] = [], maxResults = 50, nextPageToken?: string): Promise<SearchPage<ConflictRow>> {
   const terms = decisionIds
     .filter((id) => /^DEC-\d+$/.test(id))
     .map((id) => `issue.property[${VERDICT_PROPERTY_KEY}].decisionIdsText ~ "${id.replace('-', '')}"`);
@@ -114,14 +116,16 @@ export async function searchOpenConflicts(decisionIds: string[] = []): Promise<J
       jql: `issue.property[${VERDICT_PROPERTY_KEY}].open = "yes"${citing} ORDER BY updated DESC`,
       fields: ['summary', 'status'],
       properties: [VERDICT_PROPERTY_KEY],
-      maxResults: 50,
+      maxResults, nextPageToken,
     }),
   });
   if (!res.ok) return { ok: false, status: res.status, error: `Jira search failed (HTTP ${res.status}).` };
   const body = await res.json();
-  const issues: any[] = Array.isArray(body?.issues) ? body.issues : [];
+  if (!Array.isArray(body?.issues)) return { ok: false, status: 502, error: 'Jira returned an incomplete search.' };
+  const issues: any[] = body.issues;
   return {
     ok: true,
+    nextPageToken: body.nextPageToken,
     value: issues.map((issue) => ({
       key: String(issue.key),
       summary: String(issue.fields?.summary ?? ''),
@@ -132,16 +136,17 @@ export async function searchOpenConflicts(decisionIds: string[] = []): Promise<J
 }
 
 /** Keys of the work items a JQL query finds, as the current user (so only what they can see). */
-export async function searchIssueKeys(jql: string, maxResults: number): Promise<JiraResult<string[]>> {
+export async function searchIssueKeys(jql: string, maxResults: number, nextPageToken?: string): Promise<SearchPage<string>> {
   const res = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
     method: 'POST',
     headers: JSON_HEADERS,
-    body: JSON.stringify({ jql, fields: ['summary'], maxResults }),
+    body: JSON.stringify({ jql, fields: ['summary'], maxResults, nextPageToken }),
   });
   if (!res.ok) return { ok: false, status: res.status, error: `Jira search failed (HTTP ${res.status}).` };
   const body = await res.json();
-  const issues: any[] = Array.isArray(body?.issues) ? body.issues : [];
-  return { ok: true, value: issues.map((issue) => String(issue.key)).filter((key) => key && key !== 'undefined') };
+  if (!Array.isArray(body?.issues)) return { ok: false, status: 502, error: 'Jira returned an incomplete search.' };
+  const issues: any[] = body.issues;
+  return { ok: true, nextPageToken: body.nextPageToken, value: issues.map((issue) => String(issue.key)).filter((key) => key && key !== 'undefined') };
 }
 
 export async function isJiraAdmin(): Promise<boolean> {

@@ -435,8 +435,7 @@ const RECHECK_LIMIT = 20;
 const RECHECK_BATCH = 4;
 
 /**
- * Keeps stored verdicts in step with the register, so the panel status, the open-conflicts
- * list and the workflow guardrail never wait for someone to open each work item.
+ * Recheck one bounded page of work, prioritizing existing blocks over new mentions.
  * - `citing`: decisions that left Active or changed. Their open conflicts are rechecked
  *   and may clear.
  * - `mentioning`: decisions that became Active or changed. Open work items whose text
@@ -444,25 +443,41 @@ const RECHECK_BATCH = 4;
  *   already contradicts a new decision is flagged at once.
  * Runs with the user's permissions, on at most RECHECK_LIMIT work items.
  */
-export async function recheckWorkItems(change: { citing?: string[]; mentioning?: Decision[] }): Promise<RecheckSummary> {
+export async function recheckWorkItems(change: { citing?: string[]; mentioning?: Decision[]; token?: string }): Promise<RecheckSummary> {
   const summary: RecheckSummary = { rechecked: 0, cleared: 0, flagged: 0, flaggedIds: [], failed: 0 };
   const citingIds = new Set(change.citing ?? []);
   const activated = (change.mentioning ?? []).filter((d) => d.status === 'Active');
   const activatedIds = new Set(activated.map((d) => d.id));
   const jql = mentionJql(activated);
-  const [citingFound, mentionFound] = await Promise.all([
-    citingIds.size > 0 ? searchOpenConflicts([...citingIds]) : Promise.resolve(null),
-    jql ? searchIssueKeys(jql, RECHECK_LIMIT) : Promise.resolve(null),
-  ]);
-  if (citingFound && !citingFound.ok) console.warn('recheckWorkItems: open-conflict search failed', citingFound.error);
-  if (mentionFound && !mentionFound.ok) console.warn('recheckWorkItems: text search failed', mentionFound.error);
-
-  const citingKeys = citingFound?.ok
-    ? citingFound.value.filter((row) => citesAny(row.verdict, citingIds)).map((row) => row.key)
-    : [];
+  // A cursor belongs to one query only. Finish existing conflicts before paging
+  // through mentions. Reconstruct JQL on the server for every user-initiated batch.
+  const mentioning = [...activatedIds];
+  const citingKeys: string[] = [];
+  if (citingIds.size) {
+    const citing = [...citingIds];
+    const page = await searchOpenConflicts(citing, RECHECK_LIMIT, change.token).catch(() => null);
+    if (!page?.ok) {
+      return { ...summary, searchFailed: true, next: { citing, mentioning, token: change.token } };
+    }
+    citingKeys.push(...page.value.filter((row) => citesAny(row.verdict, citingIds)).map((row) => row.key));
+    if (page.nextPageToken) summary.next = { citing, mentioning, token: page.nextPageToken };
+  }
   const citingSet = new Set(citingKeys);
-  const mentionKeys = mentionFound?.ok ? mentionFound.value.filter((key) => !citingSet.has(key)) : [];
-  const keys = [...citingKeys, ...mentionKeys].slice(0, RECHECK_LIMIT);
+  const keys = [...citingSet];
+  if (jql && !summary.next) {
+    const token = citingIds.size ? undefined : change.token;
+    const remaining = RECHECK_LIMIT - keys.length;
+    if (remaining > 0) {
+      const page = await searchIssueKeys(jql, remaining, token).catch(() => null);
+      if (!page?.ok) {
+        summary.searchFailed = true;
+        summary.next = { citing: [], mentioning, token };
+      } else {
+        keys.push(...page.value.filter((key) => !citingSet.has(key)));
+        if (page.nextPageToken) summary.next = { citing: [], mentioning, token: page.nextPageToken };
+      }
+    } else summary.next = { citing: [], mentioning };
+  }
 
   const flags: Array<{ decisionId: string; issueKey: string }> = [];
   const flaggedIds = new Set<string>();
@@ -510,7 +525,7 @@ export async function loadSampleData(accountId: string | null): Promise<{ ok: tr
 
 type Removal = { ok: true; count: number; recheck: RecheckSummary };
 
-/** Deletes decisions, then rechecks the open conflicts that cited them so no work item stays blocked. */
+/** Remove decisions and return the first batch of visible conflicts, with a continuation if needed. */
 async function deleteDecisions(decisions: Decision[]): Promise<Removal> {
   for (const decision of decisions) {
     await withDecisionWrite(decision.id, async () => {

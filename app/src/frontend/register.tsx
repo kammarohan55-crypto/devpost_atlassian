@@ -55,7 +55,10 @@ interface Setup {
   mcpUrl: string;
 }
 
-type Flash = { appearance: 'success' | 'error'; text: string };
+type Flash = { appearance: 'success' | 'error' | 'warning'; text: string; recheck?: RecheckSummary };
+const report = (text: string, recheck?: RecheckSummary): Flash => ({
+  text, recheck, appearance: recheck?.failed || recheck?.next ? 'warning' : 'success',
+});
 type Result = { ok: true; [key: string]: unknown } | { ok: false; error: string };
 type Filter = 'active' | 'history' | 'all';
 
@@ -257,8 +260,8 @@ const SetupPanel = (props: {
             <ModalBody>
               <Text>
                 {`This deletes ${setup.decisionCount === 1 ? 'the one decision' : `all ${setup.decisionCount} decisions`} ` +
-                  'in the register, with their history and health. Work items with an open conflict are rechecked, so ' +
-                  'none stays blocked. This cannot be undone.'}
+                  'in the register, with their history and health. This cannot be undone. ' +
+                  'Jira tickets remain. Only visible conflicts are rechecked, up to 20 at a time. Others may stay blocked.'}
               </Text>
             </ModalBody>
             <ModalFooter>
@@ -326,10 +329,23 @@ const App = () => {
       const result = (await call()) as Result;
       const recheck = result.ok ? (result.recheck as RecheckSummary | undefined) : undefined;
       const text = result.ok ? (typeof success === 'string' ? success + recheckText(recheck) : success(result)) : '';
-      setFlash(result.ok ? { appearance: 'success', text } : { appearance: 'error', text: result.error });
+      setFlash(result.ok ? report(text, recheck) : { appearance: 'error', text: result.error });
       await Promise.all([loadDecisions(), loadSetup()]);
     } catch {
       setFlash({ appearance: 'error', text: 'Something went wrong. Try again.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resume = async (cursor: NonNullable<RecheckSummary['next']>) => {
+    setBusy(true);
+    try {
+      const result = await invoke('continueRecheck', { ...cursor }) as { recheck: RecheckSummary };
+      setFlash(report('Checked the next batch of visible work.' + recheckText(result.recheck, 'the changed decisions'), result.recheck));
+      void loadDecisions().catch(() => setLoadFailed(true));
+    } catch {
+      setFlash({ appearance: 'error', text: 'Could not continue. Try again or check individual tickets in Open conflicts.', recheck: flash?.recheck });
     } finally {
       setBusy(false);
     }
@@ -361,7 +377,7 @@ const App = () => {
         : kind === 'edit'
           ? `Saved ${decision.id}.${recheckText(recheck)}`
           : `Recorded ${decision.id}. New work items are checked against it.${recheckText(recheck)}`;
-    setFlash({ appearance: 'success', text });
+    setFlash(report(text, recheck));
     setTab(0);
     void loadDecisions();
     void loadSetup();
@@ -385,8 +401,13 @@ const App = () => {
       </Inline>
 
       {flash ? (
-        <SectionMessage appearance={flash.appearance === 'error' ? 'error' : 'success'}>
+        <SectionMessage appearance={flash.appearance}>
           <Text>{flash.text}</Text>
+          {flash.recheck?.next ? (
+            <Button isDisabled={busy} onClick={() => flash.recheck?.next && void resume(flash.recheck.next)}>
+              {flash.recheck.searchFailed ? 'Retry search' : 'Continue recheck'}
+            </Button>
+          ) : null}
         </SectionMessage>
       ) : null}
 

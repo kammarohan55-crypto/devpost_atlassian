@@ -443,14 +443,18 @@ interface ConflictRow {
   verdict: Verdict | null;
 }
 
-type ConflictsResponse = { ok: true; rows: ConflictRow[] } | { ok: false; error: string };
+type ConflictsResponse = { ok: true; rows: ConflictRow[]; nextPageToken?: string } | { ok: false; error: string };
 
 export const ConflictsPanel = () => {
   const [state, setState] = useState<ConflictsResponse | null>(null);
-  const load = async () => {
+  const load = async (nextPageToken?: string) => {
     setState(null);
     try {
-      setState((await invoke('openConflicts')) as ConflictsResponse);
+      const page = await invoke('openConflicts', { nextPageToken }) as ConflictsResponse;
+      if (nextPageToken && state?.ok && page.ok) {
+        page.rows = [...new Map([...state.rows, ...page.rows].map((row) => [row.key, row])).values()];
+      }
+      setState(page);
     } catch {
       setState({ ok: false, error: 'Could not search for open conflicts.' });
     }
@@ -464,6 +468,7 @@ export const ConflictsPanel = () => {
     return (
       <SectionMessage appearance="warning">
         <Text>{state.error}</Text>
+        <Button onClick={() => void load()}>Retry search</Button>
       </SectionMessage>
     );
   }
@@ -497,12 +502,13 @@ export const ConflictsPanel = () => {
   return (
     <Stack space="space.150">
       <Inline spread="space-between" alignBlock="center">
-        <Text>Work items that contradict an active decision and have no accepted exception.</Text>
+        <Text>Visible work items with a saved open conflict. Open a ticket to refresh its check.</Text>
         <Button appearance="subtle" onClick={() => void load()}>
           Refresh
         </Button>
       </Inline>
-      <DynamicTable head={head} rows={rows} rowsPerPage={20} emptyView={<Text>No open conflicts. Nice.</Text>} />
+      <DynamicTable head={head} rows={rows} rowsPerPage={20} emptyView={<Text>No visible open conflicts.</Text>} />
+      {state.nextPageToken ? <Button onClick={() => void load(state.nextPageToken)}>Load more conflicts</Button> : null}
     </Stack>
   );
 };

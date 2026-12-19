@@ -185,9 +185,22 @@ resolver.define('createSampleIssues', async ({ payload }) => {
   return { ok: true, created: keys };
 });
 
-resolver.define('openConflicts', async () => {
-  const found = await searchOpenConflicts();
-  return found.ok ? { ok: true, rows: found.value } : found;
+const pageToken = (value: unknown) => typeof value === 'string' && value.length <= 8192 ? value : undefined;
+const decisionIds = (ids: unknown) => Array.isArray(ids)
+  ? ids.slice(0, 500).map(normaliseDecisionId).filter((id): id is string => !!id)
+  : [];
+
+resolver.define('continueRecheck', async ({ payload }) => {
+  const citing = decisionIds(payload?.citing);
+  const ids = new Set(decisionIds(payload?.mentioning));
+  const mentioning = ids.size ? (await listDecisions()).filter((d) => ids.has(d.id)) : [];
+  const recheck = await recheckWorkItems({ citing, mentioning, token: pageToken(payload?.token) });
+  return { ok: true, recheck: { ...recheck, decisionIds: citing } };
+});
+
+resolver.define('openConflicts', async ({ payload }) => {
+  const found = await searchOpenConflicts([], 50, pageToken(payload?.nextPageToken));
+  return found.ok ? { ok: true, rows: found.value, nextPageToken: found.nextPageToken } : found;
 });
 
 export const handler = resolver.getDefinitions();
