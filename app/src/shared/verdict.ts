@@ -149,10 +149,13 @@ function conflictList(value: unknown): Conflict[] {
     .filter((c): c is Conflict => c !== null);
 }
 
-function judgedMap(value: unknown): Record<string, string> | undefined {
+function judgedMap(value: unknown, conflicts: Conflict[]): Record<string, string> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  // A large candidate list must not crowd out the policies behind a workflow block.
+  const keys = new Set([...conflicts.map((c) => c.decisionId), ...Object.keys(value)]);
   const judged: Record<string, string> = {};
-  for (const [key, print] of Object.entries(value as Record<string, unknown>).slice(0, MAX_JUDGED)) {
+  for (const key of [...keys].slice(0, MAX_JUDGED)) {
+    const print = (value as Record<string, unknown>)[key];
     const id = normaliseDecisionId(key);
     if (id && typeof print === 'string' && FINGERPRINT_RE.test(print)) judged[id] = print;
   }
@@ -165,6 +168,7 @@ export function coerceVerdict(raw: unknown): Verdict | null {
   const v = raw as Record<string, unknown>;
   const status = v.status === 'conflict' || v.status === 'likely' || v.status === 'clear' ? v.status : null;
   if (!status) return null;
+  const conflicts = conflictList(v.conflicts);
   const related = Array.isArray(v.related)
     ? (v.related as unknown[])
         .map((r) => (r && typeof r === 'object' ? (r as Record<string, unknown>) : null))
@@ -178,7 +182,7 @@ export function coerceVerdict(raw: unknown): Verdict | null {
     checkedAt: typeof v.checkedAt === 'string' ? v.checkedAt : new Date(0).toISOString(),
     checkedBy: typeof v.checkedBy === 'string' ? v.checkedBy : null,
     textHash: typeof v.textHash === 'string' ? v.textHash : '',
-    conflicts: conflictList(v.conflicts),
+    conflicts,
     related,
     dismissed: strings(v.dismissed),
     acknowledged: v.acknowledged === true,
@@ -187,7 +191,7 @@ export function coerceVerdict(raw: unknown): Verdict | null {
     acknowledgedAt: typeof v.acknowledgedAt === 'string' ? v.acknowledgedAt : null,
     acknowledgedReason: typeof v.acknowledgedReason === 'string' ? v.acknowledgedReason : null,
     summary: cleanSummary(v.summary),
-    ...withJudged(judgedMap(v.judged)),
+    ...withJudged(judgedMap(v.judged, conflicts)),
   });
 }
 
@@ -315,20 +319,25 @@ export function sameVerdict(a: Verdict | null, b: Verdict | null): boolean {
 }
 
 /**
- * True when a stored Deep check no longer stands. Rovo judged the work item against the
- * decisions of that moment, so the verdict expires when a decision it cites leaves Active,
- * or when a decision that became Active or changed after the check now matches the work
- * item (`likelyIds`, from the instant check). An edit that leaves what a judged decision
- * rules out unchanged (its fingerprint) keeps the verdict. The text hash covers changes
- * to the work item.
+ * Expire a Deep check when a cited policy changes or leaves Active, or a new or
+ * changed decision now flags this work. The text hash covers work item changes.
  */
 export function deepVerdictStale(stored: Verdict | null, decisions: Decision[], likelyIds: string[]): boolean {
   if (!stored || stored.source !== 'deep') return false;
   const active = new Map(decisions.filter((d) => d.status === 'Active').map((d) => [d.id, d]));
-  if (stored.conflicts.some((c) => !active.has(c.decisionId))) return true;
+  // Check citations directly. Removing a rejected term can remove the very match
+  // that triggered the verdict. Legacy citations without fingerprints keep their
+  // original lifetime while the decision remains Active.
+  const cited = new Set<string>();
+  for (const { decisionId } of stored.conflicts) {
+    const decision = active.get(decisionId);
+    if (!decision) return true;
+    const previous = stored.judged?.[decisionId];
+    if (previous !== undefined && previous !== decisionFingerprint(decision)) return true;
+    cited.add(decisionId);
+  }
   const checkedAt = Date.parse(stored.checkedAt);
   if (Number.isNaN(checkedAt)) return false;
-  const cited = new Set(stored.conflicts.map((c) => c.decisionId));
   return likelyIds.some((id) => {
     const decision = active.get(id);
     if (!decision || cited.has(id) || !(Date.parse(decision.updatedAt) > checkedAt)) return false;

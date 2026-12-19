@@ -223,12 +223,23 @@ describe('deepVerdictStale', () => {
     expect(deepVerdictStale(deep([dec7]), [decision('DEC-7', before, 'Revoked')], [])).toBe(true);
     expect(deepVerdictStale(deep([dec7]), [], [])).toBe(true);
   });
+  it('checks every cited policy even when only the first still matches and timestamps coincide', () => {
+    const first = decision('DEC-7', before);
+    const second = decision('DEC-3', before);
+    const stored = {
+      ...deep([dec7, dec3]),
+      judged: { 'DEC-7': decisionFingerprint(first), 'DEC-3': decisionFingerprint(second) },
+    };
+    const changed = { ...second, watchTerms: [], updatedAt: now.toISOString() };
+    expect(deepVerdictStale(stored, [first, changed], ['DEC-7'])).toBe(true);
+  });
   it('is stale when a decision that became Active or changed after the check now matches', () => {
     expect(deepVerdictStale(deep(), [decision('DEC-7', after)], ['DEC-7'])).toBe(true);
   });
-  it('ignores a newer decision that does not match, or one the check already cites', () => {
+  it('ignores a newer non-match and preserves legacy citations with no fingerprint', () => {
     expect(deepVerdictStale(deep(), [decision('DEC-7', after)], [])).toBe(false);
     expect(deepVerdictStale(deep([dec7]), [decision('DEC-7', after)], ['DEC-7'])).toBe(false);
+    expect(deepVerdictStale(deep([dec7]), [decision('DEC-7', after)], [])).toBe(false);
   });
   it('only applies to stored Deep check verdicts', () => {
     expect(deepVerdictStale(null, [decision('DEC-7', after)], ['DEC-7'])).toBe(false);
@@ -258,6 +269,17 @@ describe('decisionFingerprint', () => {
 });
 
 describe('judged fingerprints on a stored verdict', () => {
+  it('retains a cited policy when many other candidates precede it in the stored verdict', () => {
+    const cited = { ...sampleToDecision(SAMPLE_DECISIONS[0], 'owner', now), id: 'DEC-90' };
+    const judged = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`DEC-${i + 1}`, 'a1b2c3d4']));
+    judged[cited.id] = decisionFingerprint(cited);
+    const read = coerceVerdict({
+      status: 'conflict', source: 'deep', checkedAt: now.toISOString(), judged,
+      conflicts: [{ decisionId: cited.id, reason: 'Use integer amounts.' }],
+    });
+    expect(deepVerdictStale(read, [cited], [])).toBe(false);
+    expect(deepVerdictStale(read, [{ ...cited, statement: 'Allow decimal amounts.' }], [])).toBe(true);
+  });
   it('are saved with a Deep check and read back, dropping malformed entries', () => {
     const saved = nextDeepVerdict(null, { status: 'clear', conflicts: [], textHash: 'h1', now, by: null, summary: null, judged: { 'DEC-7': 'a1b2c3d4' } });
     expect(saved.judged).toEqual({ 'DEC-7': 'a1b2c3d4' });
