@@ -46,6 +46,8 @@ export interface Decision {
   decidedOn: string | null; // YYYY-MM-DD
   reviewBy: string | null; // YYYY-MM-DD
   sourceUrls: string[];
+  /** View only. Prevent a partial list from replacing the original links during an edit. */
+  sourcesRestricted?: boolean;
   supersedesId: string | null;
   supersededById: string | null;
   origin: DecisionOrigin;

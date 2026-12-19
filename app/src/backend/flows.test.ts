@@ -57,6 +57,7 @@ let failVisibility = false;
 const response = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 async function jira(actor: string, url: string, init?: RequestInit) {
   const body = init?.body ? JSON.parse(String(init.body)) : {};
+  if (url.includes('/mypermissions')) return response({ permissions: { ADMINISTER: { havePermission: true } } });
   if (url.includes('/project/search')) return response({ values: [] }, failProjectList ? 503 : 200);
   if (url.includes('/project/')) return response({ issueTypes: [{ name: 'Task', id: '4' }] });
   if (url.endsWith('/issue') && init?.method === 'POST') {
@@ -192,5 +193,80 @@ describe('persistence and setup failures', () => {
     refused.add('app');
     refused.add('user');
     expect(await handlers.createSampleIssues(input)).toMatchObject({ ok: false, created: ['NEW-1', 'NEW-2'] });
+  });
+});
+
+describe('sample isolation and setup', () => {
+  it('keeps sample policies off unrelated work and allows free-text MCP checks', async () => {
+    add('REAL-1', 'Try MongoDB for sessions', []);
+    await onIssueEvent({ issue: { key: 'REAL-1' } });
+    expect(verdicts.get('REAL-1')?.open).toBe('no');
+    expect((await original()).stats.flagged).toBe(0);
+    const normal = await review('REAL-1');
+    expect(JSON.stringify(normal)).not.toContain('DEC-7');
+    const test = await review();
+    expect(test.likelyConflicts[0].id).toBe('DEC-7');
+    expect(test.labels).not.toContain('precedent-sample');
+    expect(await checkChangeAction({ changeDescription: 'Move sessions to MongoDB' }, context))
+      .toMatchObject({ verdict: 'LIKELY_CONFLICT', likelyConflicts: [{ id: 'DEC-7' }] });
+  });
+  it('marks both sample work items at creation, independent of the project label field', async () => {
+    tickets.clear();
+    const result = await handlers.createSampleIssues({ payload: { projectKey: 'NEW' } });
+    expect(result).toMatchObject({ ok: true, created: ['NEW-1', 'NEW-2'] });
+    for (const [key, item] of tickets) {
+      expect(item.properties['precedent-sample']).toBe(true);
+      expect(item.labels).toEqual([]);
+      expect(verdicts.get(key)?.open).toBe('yes');
+    }
+    expect((await original()).stats.flagged).toBe(2);
+  });
+  it('a replacement of a sample stays in the sample, and a real decision protects ordinary work', async () => {
+    const { decision } = await handlers.saveDecision({ context, payload: { fields: {
+      title: 'Keep sample data in PostgreSQL', statement: 'Sample policy', rejectedAlternatives: ['MongoDB'], supersedesId: 'DEC-7',
+    } } });
+    expect((await getDecision(decision.id))?.sample).toBe(true);
+    add('REAL-1', 'MongoDB and NewStorage', []);
+    await handlers.saveDecision({ context, payload: { fields: {
+      title: 'Real policy', statement: 'Use disk', rejectedAlternatives: ['NewStorage'],
+    } } });
+    const check = await review('REAL-1');
+    expect(check.likelyConflicts.map((d: Decision) => d.title)).toEqual(['Real policy']);
+    expect(await confirm(check.reviewId, 'REAL-1')).toMatchObject({ saved: true });
+  });
+  it('distinguishes a project lookup outage from an empty Jira site', async () => {
+    expect(await handlers.getSetup({})).toMatchObject({ projects: [], projectError: null });
+    failProjectList = true;
+    expect((await handlers.getSetup({})).projectError).toMatch(/project/i);
+  });
+});
+
+describe('register history visibility', () => {
+  const lookup = async (id = 'DEC-7') => (await handlers.listDecisions({ context })).decisions.find((d: Decision) => d.id === id);
+  beforeEach(async () => {
+    await review();
+    await handlers.acknowledge({ context: { ...context, extension: { issue: { key: 'DEMO-1' } } }, payload: { reason: 'Confidential exception' } });
+  });
+  it('filters issue events including notes and actors on the register, MCP and edit response', async () => {
+    expect(JSON.stringify(await lookup())).toContain('Confidential exception');
+    expect(JSON.stringify(await getDecisionAction({ decisionId: 'DEC-7' }))).toContain('Confidential exception');
+    denied.add('DEMO-1');
+    const saved = await handlers.saveDecision({ context, payload: { id: 'DEC-7', fields: { ...await original(), rationale: 'Clarify.' } } });
+    for (const view of [await lookup(), await getDecisionAction({ decisionId: 'DEC-7' }), saved]) {
+      expect(JSON.stringify(view)).not.toMatch(/DEMO-1|Confidential exception/);
+    }
+    expect((await lookup()).stats.acknowledged).toBe(1);
+  });
+  it('keeps protected links private across an edit and fails closed on Jira errors', async () => {
+    const link = context.siteUrl + '/browse/DEMO-1';
+    await updateDecision('DEC-7', { ...await original(), sourceUrls: [link, 'https://example.org/adr'] }, 'owner');
+    expect((await lookup()).sourceUrls).toContain(link);
+    failVisibility = true;
+    const filtered = await lookup();
+    expect(filtered.sourceUrls).toEqual(['https://example.org/adr']);
+    expect(JSON.stringify(filtered)).not.toContain('Confidential exception');
+    expect(JSON.stringify(await getDecisionAction({ decisionId: 'DEC-7' }))).not.toContain('DEMO-1');
+    await handlers.saveDecision({ context, payload: { id: 'DEC-7', fields: { ...filtered, rationale: 'A better rationale' } } });
+    expect((await original()).sourceUrls).toContain(link);
   });
 });

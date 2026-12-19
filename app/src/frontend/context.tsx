@@ -50,6 +50,7 @@ type StatusResponse =
       decisions: PanelDecision[];
       activeCount: number;
       registerSize: number;
+      samplesExcluded: boolean;
       deepRequestedAt: string | null;
     }
   | { ok: false; error: string };
@@ -298,9 +299,11 @@ const App = () => {
 
   if (state.registerSize === 0) {
     return (
-      <SectionMessage appearance="information" title="No decisions recorded yet">
+      <SectionMessage appearance="information" title={state.samplesExcluded ? 'Sample decisions skipped' : 'No decisions recorded yet'}>
         <Stack space="space.100">
-          <Text>Record your team's decisions, or load the sample register, and Precedent checks every work item against them.</Text>
+          <Text>{state.samplesExcluded
+            ? 'This work item is outside the sample. Create sample work items in Setup or add the precedent-sample label to a test ticket.'
+            : "Record your team's decisions or try the Acme Payments sample from Setup."}</Text>
           <Button appearance="primary" onClick={openRegister}>
             Open Precedent
           </Button>
@@ -445,7 +448,7 @@ const App = () => {
               <Stack space="space.100">
                 <Text>
                   {`Say why ${issueKey} may go against ${verdict.conflicts.map((c) => c.decisionId).join(', ')}. ` +
-                    "Your name, the date and the reason are saved on the work item and in the decision's history."}
+                    "Your name, date and reason appear on the ticket and in activity for people who can view it. Keep sensitive details out."}
                 </Text>
                 <Label labelFor="precedent-ack-reason">Reason</Label>
                 <TextArea

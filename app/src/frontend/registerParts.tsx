@@ -79,7 +79,8 @@ interface FormValues {
 
 export { plural, recheckText, type RecheckSummary } from '../shared/recheck';
 
-type SaveResult = { ok: true; decision: Decision; recheck?: RecheckSummary } | { ok: false; error: string };
+type Receipt = Pick<Decision, 'id' | 'supersedesId'>;
+type SaveResult = { ok: true; decision: Receipt; recheck?: RecheckSummary } | { ok: false; error: string };
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -117,7 +118,7 @@ function defaultsFor(mode: FormMode): FormValues {
 export const DecisionForm = (props: {
   mode: FormMode;
   onClose: () => void;
-  onSaved: (decision: Decision, kind: FormMode['kind'], recheck?: RecheckSummary) => void;
+  onSaved: (decision: Receipt, kind: FormMode['kind'], recheck?: RecheckSummary) => void;
 }) => {
   const { mode } = props;
   const { register, handleSubmit, getFieldId, formState } = useForm<FormValues>({ defaultValues: defaultsFor(mode) });
@@ -191,7 +192,9 @@ export const DecisionForm = (props: {
                 {field('decidedOn', 'Decided on', <DatePicker {...register('decidedOn')} placeholder="Optional" />)}
                 {field('reviewBy', 'Review by', <DatePicker {...register('reviewBy')} placeholder="Optional" />)}
               </Inline>
-              {field('sourceUrls', 'Source link', <Textfield {...register('sourceUrls')} placeholder="https://..." />, 'Where the decision was made: a page, ADR or work item.')}
+              {mode.kind === 'edit' && mode.decision.sourcesRestricted ? (
+                <Text>Some source links are unavailable. Saving preserves the original links.</Text>
+              ) : field('sourceUrls', 'Source link', <Textfield {...register('sourceUrls')} placeholder="https://..." />, 'Use a source suitable for the whole register.')}
               {error ? (
                 <SectionMessage appearance="error">
                   <Text>{error}</Text>

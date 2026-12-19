@@ -11,11 +11,31 @@ export type Actor = 'user' | 'app';
 const client = (actor: Actor) => (actor === 'user' ? api.asUser() : api.asApp());
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
+export async function readableIssueKeys(keys: string[]): Promise<Set<string>> {
+  const readable = new Set<string>();
+  // Bulk fetch applies Browse Project and issue security. Only request identifiers.
+  for (let i = 0; i < keys.length; i += 100) {
+    try {
+      const res = await api.asUser().requestJira(route`/rest/api/3/issue/bulkfetch`, {
+        method: 'POST', headers: JSON_HEADERS,
+        body: JSON.stringify({ issueIdsOrKeys: keys.slice(i, i + 100), fields: [] }),
+      });
+      if (!res.ok) continue;
+      const page = await res.json();
+      for (const issue of page.issues ?? []) if (typeof issue.key === 'string') readable.add(issue.key);
+    } catch {
+      // No verified keys from this page. Never fall back to asApp.
+    }
+  }
+  return readable;
+}
+
 export interface IssueText {
   key: string;
   summary: string;
   description: string;
   labels: string[];
+  sample: boolean;
   /** Everything the matcher reads, in one string. */
   text: string;
 }
@@ -24,7 +44,7 @@ export type JiraResult<T> = { ok: true; value: T } | { ok: false; status: number
 
 export async function readIssue(issueKey: string, actor: Actor): Promise<JiraResult<IssueText>> {
   const res = await client(actor).requestJira(
-    route`/rest/api/3/issue/${issueKey}?fields=summary,description,labels`,
+    route`/rest/api/3/issue/${issueKey}?fields=summary,description,labels&properties=precedent-sample`,
     { headers: { Accept: 'application/json' } },
   );
   if (!res.ok) {
@@ -33,10 +53,12 @@ export async function readIssue(issueKey: string, actor: Actor): Promise<JiraRes
   const issue = await res.json();
   const summary = String(issue?.fields?.summary ?? '');
   const description = adfToText(issue?.fields?.description).slice(0, 4000);
-  const labels: string[] = Array.isArray(issue?.fields?.labels) ? issue.fields.labels : [];
+  const rawLabels: string[] = Array.isArray(issue?.fields?.labels) ? issue.fields.labels : [];
+  const sample = issue?.properties?.['precedent-sample'] === true || rawLabels.includes('precedent-sample');
+  const labels = rawLabels.filter((label) => label !== 'precedent-sample');
   return {
     ok: true,
-    value: { key: String(issue?.key ?? issueKey), summary, description, labels, text: `${summary}\n${description}\n${labels.join(' ')}` },
+    value: { key: String(issue?.key ?? issueKey), summary, description, labels, sample, text: `${summary}\n${description}\n${labels.join(' ')}` },
   };
 }
 
@@ -131,13 +153,14 @@ export async function isJiraAdmin(): Promise<boolean> {
   return body?.permissions?.ADMINISTER?.havePermission === true;
 }
 
-export async function listProjects(): Promise<Array<{ key: string; name: string }>> {
+export async function listProjects(): Promise<Array<{ key: string; name: string }> | null> {
   const res = await api.asUser().requestJira(route`/rest/api/3/project/search?action=create&maxResults=50&orderBy=name`, {
     headers: { Accept: 'application/json' },
   });
-  if (!res.ok) return [];
+  if (!res.ok) return null;
   const body = await res.json();
-  const values: any[] = Array.isArray(body?.values) ? body.values : [];
+  if (!Array.isArray(body?.values)) return null;
+  const values: any[] = body.values;
   return values.map((p) => ({ key: String(p.key), name: String(p.name) }));
 }
 
@@ -163,11 +186,12 @@ export async function createIssue(projectKey: string, summary: string, descripti
     headers: JSON_HEADERS,
     body: JSON.stringify({
       fields: { project: { key: projectKey }, issuetype: { id: String(type.id) }, summary, description: paragraph(description) },
+      // Part of creation so the trigger cannot run before enrollment. No Labels field needed.
+      properties: [{ key: 'precedent-sample', value: true }],
     }),
   });
   if (!res.ok) {
-    const detail = await res.text();
-    console.warn('createIssue failed', res.status, detail.slice(0, 300));
+    console.warn('createIssue failed', res.status);
     return { ok: false, status: res.status, error: `Jira could not create the work item (HTTP ${res.status}).` };
   }
   const created = await res.json();

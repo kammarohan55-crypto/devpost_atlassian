@@ -13,6 +13,7 @@ import { searchDecisions } from '../shared/matcher';
 import { toSummary } from '../shared/decisionFactory';
 import { adfToText } from '../shared/adf';
 import { listDecisions, getDecision } from './store';
+import { visibleDecisions } from './visibility';
 import { EXCEPTIONS_TO_REVISIT } from '../shared/health';
 import { checkIssue, createDecision, recordAgentException, reviewIdFor, saveDeepVerdict } from './service';
 
@@ -110,7 +111,9 @@ export async function checkChangeAction(payload: ActionPayload, context: unknown
     if (!checked.ok) return { error: checked.error };
     const actor = accountIdFrom(context);
     const { issue, verdict, decisions } = checked.check;
-    if (decisions.length === 0) return { issueKey, error: EMPTY_REGISTER_NOTE };
+    if (decisions.length === 0) {
+      return { issueKey, error: checked.check.samplesExcluded ? 'Sample decisions apply only to sample work items.' : EMPTY_REGISTER_NOTE };
+    }
     return {
       issueKey,
       reviewId: actor ? reviewIdFor(checked.check, actor) : null,
@@ -135,8 +138,9 @@ export async function checkChangeAction(payload: ActionPayload, context: unknown
 export async function getDecisionAction(payload: ActionPayload) {
   const id = normaliseDecisionId(payload.decisionId);
   if (!id) return { error: 'decisionId must look like DEC-7.' };
-  const decision = await getDecision(id);
-  if (!decision) return { error: `${id} is not in the decision register.` };
+  const record = await getDecision(id);
+  if (!record) return { error: `${id} is not in the decision register.` };
+  const [decision] = await visibleDecisions([record]);
   return {
     ...toSummary(decision),
     watchTerms: decision.watchTerms,

@@ -49,6 +49,7 @@ interface Setup {
   ok: true;
   isAdmin: boolean;
   projects: Array<{ key: string; name: string }>;
+  projectError: string | null;
   decisionCount: number;
   sampleCount: number;
   mcpUrl: string;
@@ -131,7 +132,7 @@ const SetupPanel = (props: {
       >
         <Text>
           Ten decisions from "Acme Payments", a fictional payments company. DEC-7 says to stay on PostgreSQL and rejects
-          MongoDB. One decision waits in the Review inbox.
+          MongoDB. Sample decisions apply to sample work items and free-text plan checks.
         </Text>
         {setup.isAdmin ? (
           <ButtonGroup>
@@ -159,10 +160,14 @@ const SetupPanel = (props: {
 
       <Step title="2. See it on a work item">
         <Text>
-          Create two sample work items: one that contradicts DEC-7 and one false alarm that a Deep check clears. Or write
-          any work item that mentions MongoDB, GraphQL or a manual deploy.
+          Create two test tickets. Try the workflow block on the migration before accepting an exception.
+          Use Deep check on the driver cleanup. For a manual test, add the label precedent-sample to a test ticket.
         </Text>
-        {setup.projects.length === 0 ? (
+        {setup.projectError ? (
+          <SectionMessage appearance="warning" title="Project lookup failed">
+            <Text>{setup.projectError}</Text>
+          </SectionMessage>
+        ) : setup.projects.length === 0 ? (
           // A brand-new site can have no project yet; say what to do instead of showing an empty picker.
           <SectionMessage appearance="warning" title="Create a project first">
             <Text>
@@ -181,7 +186,7 @@ const SetupPanel = (props: {
                 onChange={(option: { label: string; value: string } | null) => setProject(option)}
               />
             </Box>
-            <Button appearance="primary" isDisabled={!project || creating || setup.decisionCount === 0} onClick={() => void createSamples()}>
+            <Button appearance="primary" isDisabled={!project || creating || setup.sampleCount === 0} onClick={() => void createSamples()}>
               Create sample work items
             </Button>
           </Inline>
@@ -226,8 +231,8 @@ const SetupPanel = (props: {
 
       <Step title="5. Connect AI coding agents (MCP)">
         <Text>
-          Claude Code, Cursor and other MCP clients check a planned change against your decisions before they write code,
-          log an exception when you decide to go ahead anyway, and propose new decisions for your review.
+          Ask a connected coding agent to run check-change on a plan. External clients receive the tool results.
+          Start with a fictional plan to move sessions to MongoDB. Ask the agent to stop before writing anything.
         </Text>
         <Text size="small">
           a. A site admin turns on Precedent's tools: admin.atlassian.com → Apps → Sites → your site → Connected apps →
@@ -348,7 +353,7 @@ const App = () => {
       removedText((n) => `Started over: deleted ${plural(n, 'decision')}. The register is empty.`),
     );
 
-  const onSaved = (decision: Decision, kind: FormMode['kind'], recheck?: RecheckSummary) => {
+  const onSaved = (decision: Pick<Decision, 'id' | 'supersedesId'>, kind: FormMode['kind'], recheck?: RecheckSummary) => {
     setForm(null);
     const text =
       kind === 'supersede'
@@ -372,7 +377,7 @@ const App = () => {
     <Stack space="space.200">
       <Inline spread="space-between" alignBlock="center">
         <Text color="color.text.subtle">
-          Your team's decisions, checked against every work item and every AI coding agent.
+          Check Jira work and coding plans against decisions your team has already made.
         </Text>
         <Button appearance="primary" onClick={() => setForm({ kind: 'new' })}>
           Record a decision

@@ -26,6 +26,7 @@ import { normalizeDraft } from '../shared/decisionInput';
 import { parseAgentException } from '../shared/activity';
 import { revisionDraft, type RevisionInput } from '../shared/revision';
 import { SAMPLE_DECISIONS } from '../shared/sampleData';
+import { visibleDecisions } from './visibility';
 import {
   claimFlag,
   clearDeepRequest,
@@ -119,6 +120,11 @@ export interface IssueCheck {
   issue: IssueText;
   verdict: Verdict;
   decisions: Decision[];
+  samplesExcluded: boolean;
+}
+
+function applicableDecisions(issue: IssueText, register: Decision[]): Decision[] {
+  return issue.sample ? register : register.filter((d) => !d.sample);
 }
 
 /**
@@ -132,7 +138,7 @@ export async function checkIssue(
   readAs: Actor,
   options: { deferFlags?: boolean } = {},
 ): Promise<{ ok: true; check: IssueCheck; newFlags: string[] } | Failure> {
-  const [issue, decisions, storedRead] = await Promise.all([
+  const [issue, register, storedRead] = await Promise.all([
     readIssue(issueKey, readAs),
     listDecisions(),
     readVerdict(issueKey, readAs),
@@ -141,6 +147,7 @@ export async function checkIssue(
   // Never overwrite a verdict we could not read: it may hold an exception or a Deep check.
   if (!storedRead.ok) return fail(storedRead.error);
   const stored = storedRead.value;
+  const decisions = applicableDecisions(issue.value, register);
 
   const result = instantCheck(issue.value.text, decisions, { dismissed: stored?.dismissed });
   const likelyIds = result.likely.map((m) => m.decision.id);
@@ -165,12 +172,12 @@ export async function checkIssue(
     }
   }
   const verdict = stored && sameVerdict(stored, next) ? stored : next;
-  return { ok: true, check: { issue: issue.value, verdict, decisions }, newFlags };
+  return { ok: true, check: { issue: issue.value, verdict, decisions, samplesExcluded: decisions.length < register.length }, newFlags };
 }
 
 // A version reference, never an authorization credential. Recompute against fresh reads
 // on confirmation. Concurrent checks can coexist without sharing a "latest" review slot.
-export function reviewIdFor({ issue, decisions, verdict }: IssueCheck, accountId: string): string {
+export function reviewIdFor({ issue, decisions, verdict }: Pick<IssueCheck, 'issue' | 'decisions' | 'verdict'>, accountId: string): string {
   const policies = decisions.filter((d) => d.status === 'Active').map((d) => [
     d.id, d.title, d.statement, d.rationale, d.rejectedAlternatives, d.watchTerms, d.tags,
   ]);
@@ -188,7 +195,7 @@ export async function saveDeepVerdict(
   input: { reviewId: unknown; status: unknown; conflicts?: unknown; summary?: unknown },
   accountId: string | null,
 ): Promise<{ ok: true; verdict: Verdict } | Failure> {
-  const [issue, decisions, prevRead] = await Promise.all([
+  const [issue, register, prevRead] = await Promise.all([
     readIssue(issueKey, 'user'),
     listDecisions(),
     readVerdict(issueKey, 'user'),
@@ -196,6 +203,7 @@ export async function saveDeepVerdict(
   if (!issue.ok) return fail(`${issue.error} The user may not have access.`);
   if (!prevRead.ok) return fail(`${prevRead.error} Try again in a moment.`);
   const prev = prevRead.value;
+  const decisions = applicableDecisions(issue.value, register);
   if (!accountId || !prev || input.reviewId !== reviewIdFor({ issue: issue.value, decisions, verdict: prev }, accountId)) {
     return fail('Review missing or out of date. Run check-change again, review the latest work item and decisions, then confirm a new verdict.');
   }
@@ -330,7 +338,8 @@ export async function createDecision(
   const { draft } = parsed;
   const existing = await listDecisions();
 
-  if (draft.supersedesId && !existing.some((d) => d.id === draft.supersedesId)) {
+  const predecessor = existing.find((d) => d.id === draft.supersedesId);
+  if (draft.supersedesId && !predecessor) {
     return fail(`${draft.supersedesId} is not in the register, so it can't be superseded.`);
   }
   const duplicate = existing.find(
@@ -340,7 +349,7 @@ export async function createDecision(
 
   const now = new Date();
   const decision = await insertDecision(
-    (id) => newDecision({ id, draft, status: options.status, origin: options.origin, accountId: options.accountId, now }),
+    (id) => newDecision({ id, draft, status: options.status, origin: options.origin, accountId: options.accountId, now, sample: predecessor?.sample }),
     existing,
   );
   if (decision.status === 'Active' && decision.supersedesId) {
@@ -353,12 +362,17 @@ export async function updateDecision(
   id: string,
   raw: Record<string, unknown>,
   accountId: string | null,
+  siteUrl?: string | null,
 ): Promise<{ ok: true; decision: Decision } | Failure> {
   const current = await getDecision(id);
   if (!current) return fail(`${id} is not in the register.`);
   // The replacement link is set at creation. An inbox edit must keep the same predecessor.
   const parsed = normalizeDraft({ ...raw, supersedesId: current.supersedesId });
   if (!parsed.ok) return parsed;
+  if (current.sourceUrls.length) {
+    const [visible] = await visibleDecisions([current], siteUrl);
+    if (visible.sourcesRestricted) parsed.draft.sourceUrls = current.sourceUrls;
+  }
   const at = new Date().toISOString();
   const updated = withEvent({ ...current, ...parsed.draft, updatedAt: at }, { at, type: 'edited', by: accountId });
   await saveDecision(updated);
@@ -492,9 +506,8 @@ export async function recheckWorkItems(change: { citing?: string[]; mentioning?:
 }
 
 /**
- * Loads the fictional Acme Payments register. Unlike a real decision, it does not scan
- * existing work: sample decisions must never flag (or, with the guardrail, block) a
- * team's real work items. The sample work items are checked when Setup creates them.
+ * Load the sample without scanning existing work. Only explicitly marked work items
+ * use sample decisions. Free-text plan checks can still demonstrate the sample.
  */
 export async function loadSampleData(accountId: string | null): Promise<{ ok: true; count: number } | Failure> {
   const existing = await listDecisions();

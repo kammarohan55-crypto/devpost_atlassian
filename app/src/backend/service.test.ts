@@ -8,7 +8,7 @@ import { getDecision } from './store';
 // Keep the service and matching logic real. Only the Forge storage and Jira boundaries are local.
 const register = new Map<string, Decision>();
 let stored: Verdict | null;
-const issue = { key: 'DEMO-1', ...SAMPLE_ISSUES[0], labels: [] };
+const issue = { key: 'DEMO-1', ...SAMPLE_ISSUES[0], labels: [], sample: true };
 
 vi.mock('./store', () => ({
   listDecisions: async () => [...register.values()],

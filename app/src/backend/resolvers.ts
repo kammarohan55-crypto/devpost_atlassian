@@ -8,6 +8,7 @@ import { MCP_URL } from '../shared/types';
 import { SAMPLE_ISSUES } from '../shared/sampleData';
 import { normaliseDecisionId } from '../shared/verdict';
 import { getDeepRequest, listDecisions, markDeepRequest } from './store';
+import { visibleDecisions } from './visibility';
 import { createIssue, isJiraAdmin, listProjects, readVerdict, searchOpenConflicts } from './jira';
 import {
   acknowledgeIssue,
@@ -60,6 +61,7 @@ resolver.define('getIssueStatus', async ({ context }) => {
     decisions: decisions.filter((d) => wanted.has(d.id)).map(panelView),
     activeCount: decisions.filter((d) => d.status === 'Active').length,
     registerSize: decisions.length,
+    samplesExcluded: checked.check.samplesExcluded,
     deepRequestedAt,
   };
 });
@@ -105,24 +107,29 @@ resolver.define('proposeChange', async ({ payload, context }) => {
   return result.ok ? { ok: true, id: result.decision.id, supersedesId: result.decision.supersedesId } : result;
 });
 
-resolver.define('listDecisions', async () => ({ ok: true, decisions: await listDecisions() }));
+resolver.define('listDecisions', async ({ context }) => ({
+  ok: true, decisions: await visibleDecisions(await listDecisions(), siteUrlOf(context)),
+}));
+
+// Mutation responses only need the saved ID and predecessor. Never echo the raw history.
+const receipt = ({ id, supersedesId }: Decision) => ({ id, supersedesId });
 
 resolver.define('saveDecision', async ({ payload, context }) => {
   const fields = (payload?.fields ?? {}) as Record<string, unknown>;
   const id = normaliseDecisionId(payload?.id);
   if (id) {
     // Edited terms can clear work items this decision flagged, or flag work that names a new term.
-    const updated = await updateDecision(id, fields, accountOf(context));
+    const updated = await updateDecision(id, fields, accountOf(context), siteUrlOf(context));
     if (!updated.ok) return updated;
     const recheck = await recheckWorkItems({ citing: [id], mentioning: [updated.decision] });
-    return { ...updated, recheck: { ...recheck, decisionIds: [id] } };
+    return { ok: true, decision: receipt(updated.decision), recheck: { ...recheck, decisionIds: [id] } };
   }
   const created = await createDecision(fields, { accountId: accountOf(context), origin: 'human', status: 'Active' });
   if (!created.ok) return created;
   // Existing open work may already contradict the new decision; a superseded one stops guarding.
   const retired = created.decision.supersedesId ? [created.decision.supersedesId] : [];
   const recheck = await recheckWorkItems({ citing: retired, mentioning: [created.decision] });
-  return { ...created, recheck: { ...recheck, decisionIds: retired } };
+  return { ok: true, decision: receipt(created.decision), recheck: { ...recheck, decisionIds: retired } };
 });
 
 resolver.define('changeStatus', async ({ payload, context }) => {
@@ -135,15 +142,16 @@ resolver.define('changeStatus', async ({ payload, context }) => {
   const retired = action === 'approve' ? (result.decision.supersedesId ? [result.decision.supersedesId] : []) : [id];
   const mentioning = action === 'approve' ? [result.decision] : [];
   const recheck = await recheckWorkItems({ citing: retired, mentioning });
-  return { ...result, recheck: { ...recheck, decisionIds: retired } };
+  return { ok: true, decision: receipt(result.decision), recheck: { ...recheck, decisionIds: retired } };
 });
 
 resolver.define('getSetup', async () => {
-  const [isAdmin, projects, decisions] = await Promise.all([isJiraAdmin(), listProjects(), listDecisions()]);
+  const [isAdmin, projects, decisions] = await Promise.all([isJiraAdmin(), listProjects().catch(() => null), listDecisions()]);
   return {
     ok: true,
     isAdmin,
-    projects,
+    projects: projects ?? [],
+    projectError: projects ? null : 'Could not load projects from Jira. Check your access and reload Setup.',
     decisionCount: decisions.length,
     sampleCount: decisions.filter((d) => d.sample).length,
     mcpUrl: MCP_URL,
